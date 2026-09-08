@@ -1,0 +1,35 @@
+PUD Studio 0.40 Professional Beta - Change Log
+================================================
+
+EDITOR / UX
+- Persistent professional command bar.
+- Richer status bar and fixed map HUD.
+- Ctrl-wheel zoom and Shift-wheel horizontal navigation.
+
+TERRAIN RESPONSIVENESS
+- Brush movement no longer triggers an unconditional full map/object/minimap render on every OS mouse event.
+- Render requests are coalesced and a final exact render is forced on mouse-up.
+- Live brush footprint preview.
+- Live visible-viewport buildability overlay.
+
+UNIT / BUILDING ANALYSIS
+- Attack range circles from current-map UDTA matrix_range.
+- Sight circles from current-map UDTA unmask_range.
+- Human/player and computer AI range circles from current-map UDTA reaction ranges.
+- Selection inspector reports the same values.
+
+WORLD GENERATION
+- Natural World preset and randomizer profile.
+- World Realism control.
+- Biome Cohesion control.
+- Natural forest clearings.
+- Semantic realism pass removes isolated terrain noise, fills holes in established biomes, grows coherent masses, adds organic ground skirts, and then passes through existing Warcraft-safe terrain legalization/repair.
+
+STABILITY
+- Replaced the generator's global mouse-wheel binding that could reference a destroyed Canvas after dialog close.
+
+VALIDATION PERFORMED IN THIS RELEASE ENVIRONMENT
+- Python compile check for all modules.
+- Release self-test.
+- Headless GUI startup/overlay smoke test.
+- Procedural generation smoke tests at 64x64, 128x128, and 160x128 with connected starts and realism enabled.

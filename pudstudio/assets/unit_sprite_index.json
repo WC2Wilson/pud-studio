@@ -1,0 +1,1003 @@
+{
+  "0": {
+    "aliases": [
+      "footman",
+      "hfootman",
+      "humanfootman",
+      "humangrunt"
+    ],
+    "files": [
+      "Art/Unit/Human/grunt.grp"
+    ]
+  },
+  "1": {
+    "aliases": [
+      "grunt",
+      "ogrunt",
+      "orcgrunt"
+    ],
+    "files": [
+      "Art/Unit/Orc/grunt.grp"
+    ]
+  },
+  "2": {
+    "aliases": [
+      "peasant",
+      "hpeasant",
+      "humanpeasant",
+      "humanpeon"
+    ],
+    "files": [
+      "Art/Unit/Human/peon.grp"
+    ]
+  },
+  "3": {
+    "aliases": [
+      "peon",
+      "opeon",
+      "orcpeon"
+    ],
+    "files": [
+      "Art/Unit/Orc/peon.grp"
+    ]
+  },
+  "4": {
+    "aliases": [
+      "ballista",
+      "hballista",
+      "humancatapult"
+    ],
+    "files": [
+      "Art/Unit/Human/catapult.grp"
+    ]
+  },
+  "5": {
+    "aliases": [
+      "catapult",
+      "ocatapult"
+    ],
+    "files": [
+      "Art/Unit/Orc/catapult.grp"
+    ]
+  },
+  "6": {
+    "aliases": [
+      "knight",
+      "hknight"
+    ],
+    "files": [
+      "Art/Unit/Human/knight.grp"
+    ]
+  },
+  "7": {
+    "aliases": [
+      "ogre",
+      "oogr"
+    ],
+    "files": [
+      "Art/Unit/Orc/knight.grp"
+    ]
+  },
+  "8": {
+    "aliases": [
+      "archer",
+      "elvenarcher",
+      "humanspear"
+    ],
+    "files": [
+      "Art/Unit/Human/spear.grp"
+    ]
+  },
+  "9": {
+    "aliases": [
+      "axethrower",
+      "axethrow",
+      "trollaxethrower"
+    ],
+    "files": [
+      "Art/Unit/Orc/spear.grp"
+    ]
+  },
+  "10": {
+    "aliases": [
+      "mage",
+      "humanmage",
+      "humanwizard"
+    ],
+    "files": [
+      "Art/Unit/Human/wizard.grp"
+    ]
+  },
+  "11": {
+    "aliases": [
+      "deathknight",
+      "dk",
+      "orcdknight",
+      "dknight"
+    ],
+    "files": [
+      "Art/Unit/Orc/dknight.grp"
+    ]
+  },
+  "12": {
+    "aliases": [
+      "paladin",
+      "humancleric",
+      "cleric"
+    ],
+    "files": [
+      "Art/Unit/Human/cleric.grp"
+    ]
+  },
+  "13": {
+    "aliases": [
+      "ogremage",
+      "orcwizard"
+    ],
+    "files": [
+      "Art/Unit/Orc/wizard.grp"
+    ]
+  },
+  "14": {
+    "aliases": [
+      "dwarves",
+      "dwarf",
+      "demolitionsquad"
+    ],
+    "files": [
+      "Art/Unit/Human/dwarves.grp"
+    ]
+  },
+  "15": {
+    "aliases": [
+      "goblinsappers",
+      "goblinsapper",
+      "sappers"
+    ],
+    "files": [
+      "Art/Unit/Orc/goblins.grp"
+    ]
+  },
+  "16": {
+    "aliases": [
+      "attackpeasant"
+    ],
+    "fallback": 2,
+    "files": [
+      "Art/Unit/Human/peon.grp"
+    ]
+  },
+  "17": {
+    "aliases": [
+      "attackpeon"
+    ],
+    "fallback": 3,
+    "files": [
+      "Art/Unit/Orc/peon.grp"
+    ]
+  },
+  "18": {
+    "aliases": [
+      "ranger",
+      "humanspear"
+    ],
+    "files": [
+      "Art/Unit/Human/spear.grp"
+    ]
+  },
+  "19": {
+    "aliases": [
+      "berserker",
+      "orcspear"
+    ],
+    "files": [
+      "Art/Unit/Orc/spear.grp"
+    ]
+  },
+  "20": {
+    "aliases": [
+      "alleria"
+    ],
+    "fallback": 18
+  },
+  "21": {
+    "aliases": [
+      "terongorefiend",
+      "teron"
+    ],
+    "fallback": 11
+  },
+  "22": {
+    "aliases": [
+      "kurdanandskyree",
+      "kurdan",
+      "skyree",
+      "kurdanskyree"
+    ],
+    "fallback": 42
+  },
+  "23": {
+    "aliases": [
+      "dentarg"
+    ],
+    "fallback": 13
+  },
+  "24": {
+    "aliases": [
+      "khadgar"
+    ],
+    "fallback": 10
+  },
+  "25": {
+    "aliases": [
+      "gromhellscream",
+      "grom"
+    ],
+    "fallback": 1
+  },
+  "26": {
+    "aliases": [
+      "tankerh",
+      "humantanker",
+      "tankrh",
+      "htanker"
+    ],
+    "files": [
+      "Art/Unit/Human/tanker.grp"
+    ]
+  },
+  "27": {
+    "aliases": [
+      "tankero",
+      "orctanker",
+      "tankro",
+      "otanker"
+    ],
+    "files": [
+      "Art/Unit/Orc/tanker.grp"
+    ]
+  },
+  "28": {
+    "aliases": [
+      "transporth",
+      "humantransport"
+    ],
+    "files": [
+      "Art/Unit/Human/transp.grp"
+    ]
+  },
+  "29": {
+    "aliases": [
+      "transporto",
+      "orctransport"
+    ],
+    "files": [
+      "Art/Unit/Orc/transp.grp"
+    ]
+  },
+  "30": {
+    "aliases": [
+      "elvendestroyer",
+      "destroyerh"
+    ],
+    "files": [
+      "Art/Unit/Human/destroy.grp"
+    ]
+  },
+  "31": {
+    "aliases": [
+      "trolldestroyer",
+      "destroyero"
+    ],
+    "files": [
+      "Art/Unit/Orc/destroy.grp"
+    ]
+  },
+  "32": {
+    "aliases": [
+      "battleship"
+    ],
+    "files": [
+      "Art/Unit/Human/battlshp.grp"
+    ]
+  },
+  "33": {
+    "aliases": [
+      "juggernaught",
+      "juggernaut"
+    ],
+    "files": [
+      "Art/Unit/Orc/battlshp.grp"
+    ]
+  },
+  "34": {
+    "aliases": [
+      "nothing"
+    ]
+  },
+  "35": {
+    "aliases": [
+      "deathwing"
+    ],
+    "fallback": 43,
+    "files": [
+      "Art/Unit/Orc/dragon.grp"
+    ]
+  },
+  "36": {
+    "aliases": [
+      "nothing"
+    ]
+  },
+  "37": {
+    "aliases": [
+      "nothing"
+    ]
+  },
+  "38": {
+    "aliases": [
+      "gnomishsubmarine",
+      "submarine"
+    ],
+    "files": [
+      "Art/Unit/Human/sub.grp"
+    ]
+  },
+  "39": {
+    "aliases": [
+      "giantturtle",
+      "turtle"
+    ],
+    "files": [
+      "Art/Unit/Orc/sub.grp"
+    ]
+  },
+  "40": {
+    "aliases": [
+      "gnomishflyingmachine",
+      "flyingmachine",
+      "humanorn",
+      "orn"
+    ],
+    "files": [
+      "Art/Unit/Human/orn.grp"
+    ]
+  },
+  "41": {
+    "aliases": [
+      "goblinzeppelin",
+      "zeppelin"
+    ],
+    "files": [
+      "Art/Unit/Orc/zep.grp"
+    ]
+  },
+  "42": {
+    "aliases": [
+      "gryphonrider",
+      "gryphon",
+      "humangriffon",
+      "griffon"
+    ],
+    "files": [
+      "Art/Unit/Human/griffon.grp"
+    ]
+  },
+  "43": {
+    "aliases": [
+      "dragon"
+    ],
+    "files": [
+      "Art/Unit/Orc/dragon.grp"
+    ]
+  },
+  "44": {
+    "aliases": [
+      "turalyon"
+    ],
+    "fallback": 12
+  },
+  "45": {
+    "aliases": [
+      "eyeofkilrogg",
+      "kilrogg"
+    ],
+    "files": [
+      "Art/Unit/Orc/eyeofkil.grp"
+    ]
+  },
+  "46": {
+    "aliases": [
+      "danath"
+    ],
+    "fallback": 0
+  },
+  "47": {
+    "aliases": [
+      "korgathbladefist",
+      "korgath",
+      "orcgrunt"
+    ],
+    "files": [
+      "Art/Unit/Orc/grunt.grp"
+    ]
+  },
+  "48": {
+    "aliases": [
+      "nothing"
+    ]
+  },
+  "49": {
+    "aliases": [
+      "chogall"
+    ],
+    "fallback": 13
+  },
+  "50": {
+    "aliases": [
+      "lothar"
+    ],
+    "fallback": 6
+  },
+  "51": {
+    "aliases": [
+      "guldan"
+    ],
+    "fallback": 11
+  },
+  "52": {
+    "aliases": [
+      "utherlightbringer",
+      "uther"
+    ],
+    "fallback": 12
+  },
+  "53": {
+    "aliases": [
+      "zuljin"
+    ],
+    "fallback": 19
+  },
+  "54": {
+    "aliases": [
+      "nothing"
+    ]
+  },
+  "55": {
+    "aliases": [
+      "skeleton"
+    ],
+    "files": [
+      "Art/Unit/Orc/skeleton.grp"
+    ]
+  },
+  "56": {
+    "aliases": [
+      "daemon",
+      "demon"
+    ],
+    "files": [
+      "Art/Unit/Monster/demon.grp"
+    ]
+  },
+  "57": {
+    "aliases": [
+      "critter",
+      "sheep",
+      "pig",
+      "seal"
+    ],
+    "files": [
+      "Art/Unit/Monster/sheep.grp"
+    ]
+  },
+  "58": {
+    "aliases": [
+      "farm",
+      "humanfarm"
+    ],
+    "files": [
+      "Art/Unit/Human/farm.grp"
+    ]
+  },
+  "59": {
+    "aliases": [
+      "pigfarm",
+      "orcfarm"
+    ],
+    "files": [
+      "Art/Unit/Orc/farm.grp"
+    ]
+  },
+  "60": {
+    "aliases": [
+      "barracksh",
+      "humanbarracks",
+      "humanbarr",
+      "barr"
+    ],
+    "files": [
+      "Art/Unit/Human/barr.grp"
+    ]
+  },
+  "61": {
+    "aliases": [
+      "barrackso",
+      "orcbarracks",
+      "orcbarr"
+    ],
+    "files": [
+      "Art/Unit/Orc/barr.grp"
+    ]
+  },
+  "62": {
+    "aliases": [
+      "church"
+    ],
+    "files": [
+      "Art/Unit/Human/church.grp"
+    ]
+  },
+  "63": {
+    "aliases": [
+      "altarofstorms",
+      "altar",
+      "orctemple",
+      "temple"
+    ],
+    "files": [
+      "Art/Unit/Orc/temple.grp"
+    ]
+  },
+  "64": {
+    "aliases": [
+      "scouttowerh",
+      "humanscouttower",
+      "humantower"
+    ],
+    "files": [
+      "Art/Unit/Human/tower.grp"
+    ]
+  },
+  "65": {
+    "aliases": [
+      "scouttowero",
+      "orcscouttower",
+      "orctower"
+    ],
+    "files": [
+      "Art/Unit/Orc/tower.grp"
+    ]
+  },
+  "66": {
+    "aliases": [
+      "stables",
+      "humanstable"
+    ],
+    "files": [
+      "Art/Unit/Human/stable.grp"
+    ]
+  },
+  "67": {
+    "aliases": [
+      "ogremound",
+      "orcogrecamp",
+      "ogrecamp"
+    ],
+    "files": [
+      "Art/Unit/Orc/ogrecamp.grp"
+    ]
+  },
+  "68": {
+    "aliases": [
+      "gnomishinventor",
+      "inventor",
+      "humaninvent"
+    ],
+    "files": [
+      "Art/Unit/Human/invent.grp"
+    ]
+  },
+  "69": {
+    "aliases": [
+      "goblinalchemist",
+      "alchemist",
+      "orcinvent"
+    ],
+    "files": [
+      "Art/Unit/Orc/invent.grp"
+    ]
+  },
+  "70": {
+    "aliases": [
+      "gryphonaviary",
+      "gryphonavairy",
+      "aviary",
+      "humanaviary"
+    ],
+    "files": [
+      "Art/Unit/Human/aviary.grp"
+    ]
+  },
+  "71": {
+    "aliases": [
+      "dragonroost",
+      "roost",
+      "orcroost"
+    ],
+    "files": [
+      "Art/Unit/Orc/roost.grp"
+    ]
+  },
+  "72": {
+    "aliases": [
+      "shipyardh",
+      "humanshipyard",
+      "humanship2",
+      "ship2"
+    ],
+    "files": [
+      "Art/Unit/Human/ship2.grp"
+    ]
+  },
+  "73": {
+    "aliases": [
+      "shipyardo",
+      "orcshipyard",
+      "orcship2",
+      "ship2"
+    ],
+    "files": [
+      "Art/Unit/Orc/ship2.grp"
+    ]
+  },
+  "74": {
+    "aliases": [
+      "townhall",
+      "humanthall",
+      "thall"
+    ],
+    "files": [
+      "Art/Unit/Human/thall.grp"
+    ]
+  },
+  "75": {
+    "aliases": [
+      "greathall",
+      "orcthall"
+    ],
+    "files": [
+      "Art/Unit/Orc/thall.grp"
+    ]
+  },
+  "76": {
+    "aliases": [
+      "elvenlumbermill",
+      "humanlumbermill",
+      "lumbermillh",
+      "humanlmill",
+      "lmill"
+    ],
+    "files": [
+      "Art/Unit/Human/lmill.grp"
+    ]
+  },
+  "77": {
+    "aliases": [
+      "trolllumbermill",
+      "orclumbermill",
+      "lumbermillo",
+      "orclmill"
+    ],
+    "files": [
+      "Art/Unit/Orc/lmill.grp"
+    ]
+  },
+  "78": {
+    "aliases": [
+      "foundryh",
+      "humanfoundry",
+      "humanfound2",
+      "found2"
+    ],
+    "files": [
+      "Art/Unit/Human/found2.grp"
+    ]
+  },
+  "79": {
+    "aliases": [
+      "foundryo",
+      "orcfoundry",
+      "orcfound2",
+      "found2"
+    ],
+    "files": [
+      "Art/Unit/Orc/found2.grp"
+    ]
+  },
+  "80": {
+    "aliases": [
+      "magetower",
+      "humanwtower",
+      "wtower"
+    ],
+    "files": [
+      "Art/Unit/Human/wtower.grp"
+    ]
+  },
+  "81": {
+    "aliases": [
+      "templeofthedamned",
+      "templedamned",
+      "orcdtower",
+      "dtower"
+    ],
+    "files": [
+      "Art/Unit/Orc/dtower.grp"
+    ]
+  },
+  "82": {
+    "aliases": [
+      "blacksmithh",
+      "humanblacksmith",
+      "humanblack"
+    ],
+    "files": [
+      "Art/Unit/Human/black.grp"
+    ]
+  },
+  "83": {
+    "aliases": [
+      "blacksmitho",
+      "orcblacksmith",
+      "orcblack"
+    ],
+    "files": [
+      "Art/Unit/Orc/black.grp"
+    ]
+  },
+  "84": {
+    "aliases": [
+      "refineryh",
+      "humanrefinery",
+      "humanref2",
+      "ref2"
+    ],
+    "files": [
+      "Art/Unit/Human/ref2.grp"
+    ]
+  },
+  "85": {
+    "aliases": [
+      "refineryo",
+      "orcrefinery",
+      "orcref2",
+      "ref2"
+    ],
+    "files": [
+      "Art/Unit/Orc/ref2.grp"
+    ]
+  },
+  "86": {
+    "aliases": [
+      "oilplatformh",
+      "humanoilplatform",
+      "humanoilwell",
+      "humanoplat2",
+      "oplat2"
+    ],
+    "files": [
+      "Art/Unit/Human/oplat2.grp"
+    ]
+  },
+  "87": {
+    "aliases": [
+      "oilplatformo",
+      "orcoilplatform",
+      "orcoilwell",
+      "orcoplat2",
+      "oplat2"
+    ],
+    "files": [
+      "Art/Unit/Orc/oplat2.grp"
+    ]
+  },
+  "88": {
+    "aliases": [
+      "keep",
+      "humankeep"
+    ],
+    "files": [
+      "Art/Unit/Human/keep.grp"
+    ]
+  },
+  "89": {
+    "aliases": [
+      "stronghold",
+      "orckeep"
+    ],
+    "files": [
+      "Art/Unit/Orc/keep.grp"
+    ]
+  },
+  "90": {
+    "aliases": [
+      "castle",
+      "humancastle"
+    ],
+    "files": [
+      "Art/Unit/Human/castle.grp"
+    ]
+  },
+  "91": {
+    "aliases": [
+      "fortress",
+      "orcfortress",
+      "orcblakrock",
+      "blakrock",
+      "blakrk"
+    ],
+    "files": [
+      "Art/Unit/Orc/blakrock.grp"
+    ]
+  },
+  "92": {
+    "aliases": [
+      "goldmine",
+      "mine",
+      "othermine"
+    ],
+    "files": [
+      "Art/Unit/Other/mine.grp"
+    ]
+  },
+  "93": {
+    "aliases": [
+      "oilpatch",
+      "otherpatch"
+    ],
+    "files": [
+      "Art/Unit/Other/patch.grp"
+    ]
+  },
+  "94": {
+    "aliases": [
+      "startlocationh",
+      "humanstart",
+      "humanstartloc"
+    ],
+    "fallback": 74,
+    "files": [
+      "Art/Unit/Human/startloc.grp"
+    ]
+  },
+  "95": {
+    "aliases": [
+      "startlocationo",
+      "orcstart",
+      "orcstartloc"
+    ],
+    "fallback": 75,
+    "files": [
+      "Art/Unit/Orc/startloc.grp"
+    ]
+  },
+  "96": {
+    "aliases": [
+      "guardtowerh",
+      "humanguardtower",
+      "humantowera"
+    ],
+    "files": [
+      "Art/Unit/Human/towera.grp"
+    ]
+  },
+  "97": {
+    "aliases": [
+      "guardtowero",
+      "orcguardtower",
+      "orctowera"
+    ],
+    "files": [
+      "Art/Unit/Orc/towera.grp"
+    ]
+  },
+  "98": {
+    "aliases": [
+      "cannontowerh",
+      "humancannontower",
+      "humantowerc"
+    ],
+    "files": [
+      "Art/Unit/Human/towerc.grp"
+    ]
+  },
+  "99": {
+    "aliases": [
+      "cannontowero",
+      "orccannontower",
+      "orctowerc"
+    ],
+    "files": [
+      "Art/Unit/Orc/towerc.grp"
+    ]
+  },
+  "100": {
+    "aliases": [
+      "circleofpower",
+      "circle",
+      "vcircle"
+    ],
+    "files": [
+      "Art/Unit/Other/vcircle.grp"
+    ]
+  },
+  "101": {
+    "aliases": [
+      "darkportal",
+      "portal"
+    ]
+  },
+  "102": {
+    "aliases": [
+      "runestone"
+    ]
+  },
+  "103": {
+    "aliases": [
+      "wallhnotyetbuild",
+      "humanwallnotbuilt",
+      "fbldwall"
+    ],
+    "files": [
+      "Art/Unit/Common/fbldwall.png"
+    ]
+  },
+  "104": {
+    "aliases": [
+      "wallonotyetbuild",
+      "orcwallnotbuilt",
+      "fbldwall"
+    ],
+    "files": [
+      "Art/Unit/Common/fbldwall.png"
+    ]
+  },
+  "105": {
+    "aliases": [
+      "deadbody",
+      "corpse"
+    ]
+  },
+  "106": {
+    "aliases": [
+      "1x1destroyedplace",
+      "destroyed1x1",
+      "dwall"
+    ],
+    "files": [
+      "Art/Unit/Common/dwall.png"
+    ]
+  },
+  "107": {
+    "aliases": [
+      "2x2destroyedplace",
+      "destroyed2x2",
+      "destroyedplace2"
+    ]
+  },
+  "108": {
+    "aliases": [
+      "3x3destroyedplace",
+      "destroyed3x3",
+      "destroyedplace3"
+    ]
+  },
+  "109": {
+    "aliases": [
+      "4x4destroyedplace",
+      "destroyed4x4",
+      "destroyedplace4"
+    ]
+  }
+}

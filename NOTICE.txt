@@ -1,0 +1,6 @@
+PUD Studio 0.40
+===============
+
+PUD Studio reads compatible graphics and metadata from the Warcraft II installation configured by the user.
+
+Warcraft and Warcraft II are trademarks of Blizzard Entertainment. PUD Studio is an independent community utility and is not affiliated with or endorsed by Blizzard Entertainment.
