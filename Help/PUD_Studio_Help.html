@@ -70,6 +70,8 @@ section{scroll-margin-top:84px;background:var(--panel);border:1px solid var(--li
 <h3>Tools</h3><ul><li><b>Brush</b> — paint with brush sizes 1, 3, 5, 7, or 9.</li><li><b>Fill</b> — flood-fill a matching tile/material area.</li><li><b>Rectangle</b> — paint a rectangular area.</li><li><b>Picker</b> — pick terrain directly from the map.</li><li><b>Natural variants</b> — choose nearby visual variants rather than repeating one exact solid tile.</li><li><b>Sync movement</b> — update gameplay grids for changed terrain.</li></ul>
 <p>Smart Terrain recognizes light/dark water, light/dark coast, light/dark ground, forest, mountains, Human wall, and Orc wall. It includes special shoreline logic intended to preserve Warcraft II's required water/coast/ground transition chain.</p>
 <p>With no Warcraft II tileset loaded, Smart Terrain paints solid material tiles in recognizable colors. An entire brush stroke can be reversed with one Undo.</p>
+<h3>Copy a terrain region</h3><p>Choose <b>Select Region</b> and drag over the tiles. Click <b>Copy</b> or press <kbd>Ctrl+C</kbd> to copy the MTXM, SQM, REGM, and OILM cells. Click <b>Paste</b> or press <kbd>Ctrl+V</kbd>, then move the pointer to preview the footprint and click to stamp it. Repeat or press <kbd>Esc</kbd> to finish. Each stamp has its own Undo step.</p>
+<p>The clipboard stays available across maps. Paste requires the same effective tileset and room for the entire rectangle.</p>
 </section>
 
 <section id="layers" class="searchable"><h2>Map Layers</h2><div class="grid">

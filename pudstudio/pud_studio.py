@@ -96,6 +96,7 @@ from .terrain_autotile import (
     paint_lattice_with_bands,
     repair_water_ground_bands,
 )
+from .terrain_region import TerrainRegion
 
 
 APP_VERSION = "0.40"
@@ -113,8 +114,10 @@ UI_SELECTED = "#2f6fae"
 MAP_SIZE_VALUES = tuple(str(value) for value in MAP_SIZE_PRESETS)
 ZOOM_TILE_PIXELS = (4, 8, 16, 32, 64, 128)
 
-TERRAIN_TOOLS = ("Brush", "Fill", "Rectangle", "Picker")
+TERRAIN_BRUSH_TOOLS = ("Brush", "Fill", "Rectangle", "Picker")
+TERRAIN_TOOLS = (*TERRAIN_BRUSH_TOOLS, "Select Region", "Paste Region")
 OBJECT_TOOLS = ("Place Object", "Select / Drag Objects", "Delete Object")
+TEXT_INPUT_CLASSES = {"Entry", "TEntry", "Text", "TCombobox", "Spinbox", "TSpinbox"}
 PACKAGE_DIR = Path(__file__).resolve().parent
 ASSET_DIR = PACKAGE_DIR / "assets"
 DEFAULT_DIR = PACKAGE_DIR / "defaults"
@@ -245,6 +248,10 @@ class PUDStudio(tk.Tk):
         self._canvas_panning = False
         self.rectangle_start = None
         self.rectangle_preview = None
+        self.terrain_clipboard: TerrainRegion | None = None
+        self.terrain_selection: tuple[int, int, int, int] | None = None
+        self._terrain_select_start: tuple[int, int] | None = None
+        self._terrain_paste_pointer: tuple[int, int] | None = None
         self.selected_unit_index: int | None = None
         self.selected_unit_indices: set[int] = set()
         self.moving_unit_index: int | None = None
@@ -1063,13 +1070,14 @@ class PUDStudio(tk.Tk):
         self.bind_all("<Control-Shift-S>", lambda _e: self.save_as())
         self.bind_all("<Control-z>", lambda _e: self.undo())
         self.bind_all("<Control-y>", lambda _e: self.redo())
-        self.bind_all("<Control-c>", self._shortcut_copy_objects)
-        self.bind_all("<Control-v>", self._shortcut_paste_objects)
+        self.bind_all("<Control-c>", self._shortcut_copy)
+        self.bind_all("<Control-v>", self._shortcut_paste)
         self.bind_all("<Control-d>", self._shortcut_duplicate_objects)
         self.bind_all("<Delete>", self._shortcut_delete_objects)
         self.bind_all("<Control-Key-1>", lambda _e: self._set_edit_mode("Terrain"))
         self.bind_all("<Control-Key-2>", lambda _e: self._set_edit_mode("Objects"))
         self.bind_all("<Control-g>", lambda _e: self.generate_custom_map_dialog())
+        self.bind("<Escape>", self._cancel_terrain_region)
         self.bind("<F5>", self.run_validation)
 
     # ------------------------------------------------------------------
@@ -1135,21 +1143,22 @@ class PUDStudio(tk.Tk):
         self.left_mode_notebook.add(terrain_page, text="Terrain")
         self.left_mode_notebook.add(objects_page, text="Units & Buildings")
         self.left_mode_notebook.bind("<<NotebookTabChanged>>", self._left_mode_tab_changed)
+        terrain_scroll, terrain_panel = self._make_scrollable_map_panel(terrain_page, 342, "terrain")
 
         # ----------------------------- Terrain palette -----------------------------
-        ttk.Label(terrain_page, text="Terrain Palette", style="Title.TLabel").pack(anchor="w", padx=10, pady=(10, 2))
+        ttk.Label(terrain_panel, text="Terrain Palette", style="Title.TLabel").pack(anchor="w", padx=10, pady=(10, 2))
         self.asset_status_var = tk.StringVar(value="No Warcraft II game tileset loaded")
-        ttk.Label(terrain_page, textvariable=self.asset_status_var, style="Muted.TLabel", wraplength=335).pack(
+        ttk.Label(terrain_panel, textvariable=self.asset_status_var, style="Muted.TLabel", wraplength=310).pack(
             anchor="w", padx=10, pady=(0, 6)
         )
-        ttk.Button(terrain_page, text="Configure Warcraft II Game Folder", command=self.configure_game_assets).pack(
+        ttk.Button(terrain_panel, text="Configure Warcraft II Game Folder", command=self.configure_game_assets).pack(
             fill="x", padx=10, pady=(0, 8)
         )
 
         self.palette_category_var = tk.StringVar(value=CATEGORY_LABELS["used"])
         self.palette_category_map = {label: key for key, label in CATEGORY_LABELS.items()}
         category_combo = ttk.Combobox(
-            terrain_page,
+            terrain_panel,
             state="readonly",
             textvariable=self.palette_category_var,
             values=list(CATEGORY_LABELS.values()),
@@ -1157,9 +1166,9 @@ class PUDStudio(tk.Tk):
         category_combo.pack(fill="x", padx=10, pady=(0, 6))
         category_combo.bind("<<ComboboxSelected>>", lambda _e: self.refresh_palette())
 
-        palette_frame = ttk.Frame(terrain_page)
-        palette_frame.pack(fill="both", expand=True, padx=10, pady=(0, 6))
-        self.palette_tree = ttk.Treeview(palette_frame, columns=("id", "use", "kind"), show="headings", height=9)
+        palette_frame = ttk.Frame(terrain_panel)
+        palette_frame.pack(fill="x", padx=10, pady=(0, 6))
+        self.palette_tree = ttk.Treeview(palette_frame, columns=("id", "use", "kind"), show="headings", height=5)
         self.palette_tree.heading("id", text="Tile")
         self.palette_tree.heading("use", text="Used")
         self.palette_tree.heading("kind", text="Terrain family")
@@ -1172,14 +1181,13 @@ class PUDStudio(tk.Tk):
         self.palette_tree.configure(yscrollcommand=palette_scroll.set)
         self.palette_tree.bind("<<TreeviewSelect>>", self._palette_selected)
 
-        preview_row = ttk.Frame(terrain_page)
+        preview_row = ttk.Frame(terrain_panel)
         preview_row.pack(fill="x", padx=10, pady=(0, 6))
         self.tile_preview_label = ttk.Label(preview_row, text="Select a tile")
         self.tile_preview_label.pack(side="left")
         self.tile_preview_photo = None
 
         terrain_actions = ttk.LabelFrame(terrain_page, text="Paint Terrain")
-        terrain_actions.pack(fill="x", padx=10, pady=6)
         self.placement_mode_var = tk.StringVar(value="Smart Terrain")
         ttk.Combobox(
             terrain_actions,
@@ -1237,8 +1245,7 @@ class PUDStudio(tk.Tk):
         self.tool_var = tk.StringVar(value="Brush")
         self.tool_buttons = {}
         terrain_tools = ttk.LabelFrame(terrain_page, text="Terrain Tools")
-        terrain_tools.pack(fill="x", padx=10, pady=(6, 10))
-        for column, name in enumerate(TERRAIN_TOOLS):
+        for column, name in enumerate(TERRAIN_BRUSH_TOOLS):
             button = ttk.Radiobutton(
                 terrain_tools,
                 text=name,
@@ -1250,6 +1257,24 @@ class PUDStudio(tk.Tk):
             button.grid(row=0, column=column, sticky="ew", padx=2, pady=4)
             terrain_tools.columnconfigure(column, weight=1)
             self.tool_buttons[name] = button
+
+        region_tools = ttk.LabelFrame(terrain_page, text="Terrain Region")
+        select_region = ttk.Radiobutton(
+            region_tools, text="Select Region", variable=self.tool_var, value="Select Region",
+            command=self._tool_changed, style="Tool.TRadiobutton",
+        )
+        select_region.pack(side="left", expand=True, fill="x", padx=3, pady=4)
+        self.tool_buttons["Select Region"] = select_region
+        self.copy_region_button = ttk.Button(region_tools, text="Copy", width=0, command=self.copy_terrain_region)
+        self.copy_region_button.pack(side="left", expand=True, fill="x", padx=3, pady=4)
+        self.paste_region_button = ttk.Button(region_tools, text="Paste", width=0, command=self.start_terrain_paste)
+        self.paste_region_button.pack(side="left", expand=True, fill="x", padx=3, pady=4)
+
+        # Keep the editing controls visible while the palette scrolls.
+        region_tools.pack(side="bottom", fill="x", padx=10, pady=(0, 10))
+        terrain_tools.pack(side="bottom", fill="x", padx=10, pady=6)
+        terrain_actions.pack(side="bottom", fill="x", padx=10, pady=6)
+        terrain_scroll.pack(fill="both", expand=True)
 
         # ------------------------------ Object palette ------------------------------
         ttk.Label(objects_page, text="Place Units & Buildings", style="Title.TLabel").pack(
@@ -1446,7 +1471,7 @@ class PUDStudio(tk.Tk):
         self.canvas.bind("<MouseWheel>", self._canvas_mousewheel)
         self.canvas.bind("<Button-4>", lambda event: self._canvas_mousewheel(event, direction=-1))
         self.canvas.bind("<Button-5>", lambda event: self._canvas_mousewheel(event, direction=1))
-        self.canvas.bind("<Leave>", lambda _e: self._clear_brush_preview())
+        self.canvas.bind("<Leave>", self._canvas_leave)
         self.canvas.bind("<Configure>", self._schedule_viewport_refresh)
 
         self.object_context_menu = tk.Menu(
@@ -3692,6 +3717,7 @@ class PUDStudio(tk.Tk):
     def refresh_all(self):
         if not self.pud:
             return
+        self._reset_terrain_selection()
         self._refresh_metadata_form()
         self.refresh_palette()
         self.refresh_map_render()
@@ -3790,6 +3816,7 @@ class PUDStudio(tk.Tk):
         try:
             self._draw_viewport_image()
             self._draw_buildability_overlay()
+            self._draw_terrain_paste_preview()
         except PUDFormatError as exc:
             self.status_var.set(f"Map render failed: {exc}")
         self._update_minimap_viewport()
@@ -3945,6 +3972,8 @@ class PUDStudio(tk.Tk):
         self.draw_grid()
         self._draw_buildability_overlay()
         self.draw_units()
+        self._draw_terrain_selection()
+        self._draw_terrain_paste_preview()
         self._refresh_minimap()
         self._update_status_context()
 
@@ -4233,15 +4262,20 @@ class PUDStudio(tk.Tk):
         if pending:
             self.refresh_map_render()
 
-    def _tile_from_event(self, event) -> tuple[int, int] | None:
+    def _tile_at_canvas(self, canvas_x: int, canvas_y: int, *, clamp: bool = False) -> tuple[int, int] | None:
         if not self.pud:
             return None
-        x = int(self.canvas.canvasx(event.x) // self.tile_pixels)
-        y = int(self.canvas.canvasy(event.y) // self.tile_pixels)
+        x = int(self.canvas.canvasx(canvas_x) // self.tile_pixels)
+        y = int(self.canvas.canvasy(canvas_y) // self.tile_pixels)
         width, height = self.pud.dimensions
+        if clamp and width and height:
+            return max(0, min(x, width - 1)), max(0, min(y, height - 1))
         if 0 <= x < width and 0 <= y < height:
             return x, y
         return None
+
+    def _tile_from_event(self, event) -> tuple[int, int] | None:
+        return self._tile_at_canvas(event.x, event.y)
 
     def _set_edit_mode(self, mode: str):
         if not hasattr(self, "edit_mode_var"):
@@ -4252,6 +4286,7 @@ class PUDStudio(tk.Tk):
 
     def _edit_mode_changed(self):
         """Apply the explicit terrain/object editing lock to tools and gestures."""
+        previous_tool = self.tool
         mode = self.edit_mode_var.get() if hasattr(self, "edit_mode_var") else "Terrain"
         allowed = TERRAIN_TOOLS if mode == "Terrain" else OBJECT_TOOLS
         current = self.tool_var.get() if hasattr(self, "tool_var") else "Brush"
@@ -4296,6 +4331,140 @@ class PUDStudio(tk.Tk):
                 f"{mode} editing mode active — {current}."
                 + (" Empty-map drags create a selection box; terrain is locked." if mode == "Objects" else "")
             )
+        self._terrain_select_start = None
+        self._terrain_paste_pointer = None
+        self._sync_terrain_region_buttons()
+        self._draw_terrain_selection()
+        self._draw_terrain_paste_preview()
+        if previous_tool == "Paste Region" and current != "Paste Region":
+            self.canvas_hud_var.set("Hover the map for live terrain/gameplay details")
+        if current == "Select Region":
+            self.status_var.set("Drag on the map to select a terrain region.")
+
+    def _sync_terrain_region_buttons(self):
+        can_copy = self.tool_var.get() == "Select Region" and self.terrain_selection is not None
+        self.copy_region_button.state(["!disabled" if can_copy else "disabled"])
+        self.paste_region_button.state(["!disabled" if self.terrain_clipboard is not None else "disabled"])
+
+    def _reset_terrain_selection(self):
+        self.terrain_selection = None
+        self._terrain_select_start = None
+        self._terrain_paste_pointer = None
+        if self.tool_var.get() == "Paste Region":
+            self.tool_var.set("Select Region")
+            self._tool_changed()
+        self._sync_terrain_region_buttons()
+
+    def _update_terrain_selection(self, tile: tuple[int, int]):
+        x, y = self._terrain_select_start
+        left, right = sorted((x, tile[0]))
+        top, bottom = sorted((y, tile[1]))
+        self.terrain_selection = left, top, right + 1, bottom + 1
+        self._draw_terrain_selection()
+        self.status_var.set(f"Selected {right - left + 1}×{bottom - top + 1} tiles. Copy with Ctrl+C.")
+
+    def _draw_terrain_selection(self):
+        self.canvas.delete("terrainselection")
+        if self.tool_var.get() != "Select Region" or self.terrain_selection is None:
+            return
+        coordinates = (edge * self.tile_pixels for edge in self.terrain_selection)
+        self.canvas.create_rectangle(
+            *coordinates, outline="#67bdff", width=2, dash=(5, 3), tags=("terrainselection",),
+        )
+
+    def copy_terrain_region(self):
+        if not self.pud or self.terrain_selection is None:
+            self.status_var.set("Select a terrain region before copying.")
+            return
+        try:
+            region = TerrainRegion.copy_from(self.pud, self.terrain_selection)
+        except ValueError as exc:
+            self.status_var.set(f"Cannot copy region. {exc}")
+            return
+        self.terrain_clipboard = region
+        self._sync_terrain_region_buttons()
+        self.canvas.focus_set()
+        self.status_var.set(f"Copied {region.width}×{region.height} terrain tiles. Use Paste or Ctrl+V to place them.")
+
+    def start_terrain_paste(self):
+        region = self.terrain_clipboard
+        if not region or not self.pud:
+            self.status_var.set("Copy a terrain region before pasting.")
+            return
+        issue = region.paste_issue(self.pud, 0, 0)
+        if issue:
+            self.status_var.set(f"Cannot paste region. {issue}")
+            return
+        self.tool_var.set("Paste Region")
+        self._tool_changed()
+        self.canvas.focus_set()
+        self._terrain_paste_pointer = (
+            self.canvas.winfo_pointerx() - self.canvas.winfo_rootx(),
+            self.canvas.winfo_pointery() - self.canvas.winfo_rooty(),
+        )
+        self._draw_terrain_paste_preview()
+        self.status_var.set(f"Click to paste {region.width}×{region.height} tiles. Press Esc to finish.")
+
+    def _draw_terrain_paste_preview(self, *, show_status: bool = False):
+        self.canvas.delete("terrainpastepreview")
+        region = self.terrain_clipboard
+        if self.tool_var.get() != "Paste Region" or not region or not self.pud:
+            return
+        tile = None
+        if self._terrain_paste_pointer is not None:
+            px, py = self._terrain_paste_pointer
+            if 0 <= px < self.canvas.winfo_width() and 0 <= py < self.canvas.winfo_height():
+                tile = self._tile_at_canvas(px, py)
+        if tile is None:
+            self.canvas_hud_var.set(f"Paste {region.width}×{region.height} tiles. Point at the map to preview.")
+            return
+        x, y = tile
+        issue = region.paste_issue(self.pud, x, y)
+        coordinates = (edge * self.tile_pixels for edge in (x, y, x + region.width, y + region.height))
+        self.canvas.create_rectangle(
+            *coordinates, outline="#ff858a" if issue else "#87e2ad", width=2,
+            dash=(5, 3), tags=("terrainpastepreview",),
+        )
+        self.canvas_hud_var.set(f"Paste {region.width}×{region.height} tiles at ({x}, {y}). Esc to finish.")
+        if show_status:
+            self.status_var.set(issue or "Click to paste the terrain region.")
+
+    def _paste_terrain_region(self, x: int, y: int):
+        if not self.terrain_clipboard or not self.pud:
+            return
+        try:
+            updates = self.terrain_clipboard.paste_updates(self.pud, x, y)
+        except ValueError as exc:
+            self.status_var.set(f"Cannot paste region. {exc}")
+            return
+        if not updates:
+            self.status_var.set("This location already matches the copied region.")
+            return
+        self.push_undo()
+        for tag, data in updates.items():
+            self.pud.set_chunk(tag, data)
+        self._invalidate_smart_cache()
+        self.mark_dirty()
+        self.refresh_palette()
+        self.refresh_map_render()
+        self.refresh_map_stats()
+        self.refresh_chunks_tree()
+        self.refresh_validation()
+        self.status_var.set(f"Pasted terrain at ({x}, {y}). Click another tile to repeat or press Esc to finish.")
+
+    def _cancel_terrain_region(self, _event=None):
+        if self.notebook.select() != str(self.map_tab):
+            return
+        tool = self.tool_var.get()
+        if tool == "Paste Region":
+            self.tool_var.set("Select Region")
+            self._tool_changed()
+            return "break"
+        if tool == "Select Region":
+            self._reset_terrain_selection()
+            self._draw_terrain_selection()
+            self.status_var.set("Drag on the map to select a terrain region.")
+            return "break"
 
     def _enter_object_edit_mode(self):
         """Explicitly switch to object editing and clear terrain-paint state."""
@@ -4374,6 +4543,15 @@ class PUDStudio(tk.Tk):
                 self._pick_tile(*tile)
             elif tool == "Rectangle":
                 self._show_rectangle_preview(tile, tile)
+            elif tool == "Select Region":
+                self.canvas.focus_set()
+                self._terrain_select_start = tile
+                self._update_terrain_selection(tile)
+            elif tool == "Paste Region":
+                self.canvas.focus_set()
+                self._terrain_paste_pointer = event.x, event.y
+                self._draw_terrain_paste_preview()
+                self._paste_terrain_region(*tile)
             return "break"
 
         # Object mode is a hard lock: no terrain tool is dispatched even when
@@ -4428,6 +4606,11 @@ class PUDStudio(tk.Tk):
         if mode == "Terrain" and tool == "Brush":
             self._extend_brush_stroke(event)
             return "break"
+        if mode == "Terrain" and tool == "Select Region":
+            tile = self._tile_at_canvas(event.x, event.y, clamp=True)
+            if tile is not None and self._terrain_select_start is not None:
+                self._update_terrain_selection(tile)
+            return "break"
 
         tile = self._tile_from_event(event)
         if not tile or not self.pud:
@@ -4463,9 +4646,17 @@ class PUDStudio(tk.Tk):
         return "break"
 
     def _canvas_left_up(self, event):
-        tile = self._tile_from_event(event)
         mode = self.edit_mode_var.get()
         tool = self.tool_var.get()
+        if mode == "Terrain" and tool == "Select Region":
+            tile = self._tile_at_canvas(event.x, event.y, clamp=True)
+            if tile is not None and self._terrain_select_start is not None:
+                self._update_terrain_selection(tile)
+            self._terrain_select_start = None
+            self._sync_terrain_region_buttons()
+            return "break"
+
+        tile = self._tile_from_event(event)
 
         if mode == "Objects":
             restored_grid = self._restore_object_grid_state()
@@ -4522,6 +4713,8 @@ class PUDStudio(tk.Tk):
         return "break"
 
     def _canvas_right_click(self, event):
+        if self.edit_mode_var.get() == "Terrain" and self.tool_var.get() in {"Select Region", "Paste Region"}:
+            return self._cancel_terrain_region()
         tile = self._tile_from_event(event)
         if not tile:
             return "break"
@@ -4543,6 +4736,10 @@ class PUDStudio(tk.Tk):
         return "break"
 
     def _canvas_motion(self, event):
+        if self.tool_var.get() == "Paste Region":
+            self._terrain_paste_pointer = event.x, event.y
+            self._draw_terrain_paste_preview(show_status=True)
+            return
         tile = self._tile_from_event(event)
         if not tile or not self.pud:
             return
@@ -4607,13 +4804,18 @@ class PUDStudio(tk.Tk):
             if issue:
                 self.status_var.set(issue)
 
+    def _canvas_leave(self, _event):
+        self._clear_brush_preview()
+        self._terrain_paste_pointer = None
+        self._draw_terrain_paste_preview()
+
     def _canvas_pan_start(self, event):
         if event.state & 0x0100:  # Button 1 is already editing the map.
             return "break"
         self.canvas.scan_mark(event.x, event.y)
         self.canvas.configure(cursor="fleur")
         self._canvas_panning = True
-        self._clear_brush_preview()
+        self._canvas_leave(event)
         self.canvas.delete("placementpreview")
         return "break"
 
@@ -4649,8 +4851,9 @@ class PUDStudio(tk.Tk):
             return "break"
         if event.state & 0x0001:
             self.canvas.xview_scroll(direction * 3, "units")
-            return "break"
-        self.canvas.yview_scroll(direction * 3, "units")
+        else:
+            self.canvas.yview_scroll(direction * 3, "units")
+        self._draw_terrain_paste_preview(show_status=True)
         return "break"
 
     def _extend_brush_stroke(self, event):
@@ -4814,8 +5017,7 @@ class PUDStudio(tk.Tk):
         self._update_tile_preview(self.brush_tile)
 
     def _tool_changed(self):
-        self.tool = self.tool_var.get()
-        desired_mode = "Terrain" if self.tool in TERRAIN_TOOLS else "Objects"
+        desired_mode = "Terrain" if self.tool_var.get() in TERRAIN_TOOLS else "Objects"
         if hasattr(self, "edit_mode_var") and self.edit_mode_var.get() != desired_mode:
             self.edit_mode_var.set(desired_mode)
         self._edit_mode_changed()
@@ -5178,21 +5380,31 @@ class PUDStudio(tk.Tk):
         widget = self.focus_get()
         if widget is None:
             return True
-        if widget.winfo_class() in {"Entry", "TEntry", "Text", "TCombobox", "Spinbox", "TSpinbox"}:
+        if widget.winfo_class() in TEXT_INPUT_CLASSES:
             return False
         return widget in {self.canvas, self.units_tree} or self.tool_var.get() in OBJECT_TOOLS
 
-    def _shortcut_copy_objects(self, _event=None):
-        if not self._object_shortcut_allowed():
-            return None
-        self.copy_selected_objects()
-        return "break"
+    def _terrain_shortcut_allowed(self) -> bool:
+        if self.edit_mode_var.get() != "Terrain" or self.notebook.select() != str(self.map_tab):
+            return False
+        widget = self.focus_get()
+        return widget is None or (widget.winfo_toplevel() == self and widget.winfo_class() not in TEXT_INPUT_CLASSES)
 
-    def _shortcut_paste_objects(self, _event=None):
-        if not self._object_shortcut_allowed():
-            return None
-        self.paste_objects()
-        return "break"
+    def _shortcut_copy(self, _event=None):
+        if self._object_shortcut_allowed():
+            self.copy_selected_objects()
+            return "break"
+        if self.tool_var.get() == "Select Region" and self._terrain_shortcut_allowed():
+            self.copy_terrain_region()
+            return "break"
+
+    def _shortcut_paste(self, _event=None):
+        if self._object_shortcut_allowed():
+            self.paste_objects()
+            return "break"
+        if self._terrain_shortcut_allowed():
+            self.start_terrain_paste()
+            return "break"
 
     def _shortcut_duplicate_objects(self, _event=None):
         if not self._object_shortcut_allowed():
@@ -5909,6 +6121,7 @@ class PUDStudio(tk.Tk):
 
     def refresh_all_dependent_views(self):
         try:
+            self._reset_terrain_selection()
             self._refresh_metadata_form()
             self.refresh_map_render()
             self.refresh_palette()
