@@ -72,7 +72,7 @@ C:\Program Files (x86)\Warcraft II Remastered\x86
 
 PUD Studio reads compatible display assets from that folder. The game does not need to be running while you edit maps.
 
-If you do not configure the game folder, the editor can still perform map-data editing, but some terrain/object artwork may not be available for display.
+Without a configured game folder, the editor displays terrain colors and object markers. Smart Terrain uses solid material tiles in this mode. Configure the game folder to use automatic terrain transitions and display the original artwork.
 
 ---
 
@@ -87,7 +87,7 @@ Use the command bar at the top of the window:
 - **Save** — save the current map.
 - **Undo / Redo** — undo or restore edits.
 - **Generate** — open the realistic-world generator.
-- **Validate** — check the current map for problems.
+- **Validate** — open the report for the current map.
 - **Help** — open the complete offline manual.
 
 For important maps, keep an untouched backup before major edits.
@@ -122,6 +122,8 @@ Useful terrain tools include:
 - Decoration tools
 
 While painting, the live HUD can show the cursor coordinates, MTXM tile ID, SQM gameplay class, and object information. The brush-footprint preview shows what will be changed before you paint.
+
+Drag to paint a continuous stroke. One Undo reverses the whole stroke. Use **Fit Map** beside the zoom selector to see the full map, or drag with the middle mouse button to pan.
 
 ## 3. Place units and buildings
 
@@ -175,7 +177,7 @@ This is useful for tower placement, defensive layouts, custom unit testing, and 
 
 ## 6. Validate the map
 
-Press **F5** or click **Validate**.
+Press **F5** or click **Validate** to open the report with error and warning counts.
 
 Validation and audit tools can help find problems such as:
 
@@ -333,9 +335,10 @@ Always test the finished map with the exact Warcraft II version/mod/runtime your
 | `Ctrl+1` | Terrain mode |
 | `Ctrl+2` | Units & Buildings mode |
 | `Ctrl+G` | Generate World |
-| `F5` | Refresh validation |
-| `Ctrl + Mouse Wheel` | Zoom |
+| `F5` | Open the updated validation report |
+| `Ctrl + Mouse Wheel` | Zoom around the pointer |
 | `Shift + Mouse Wheel` | Horizontal pan |
+| `Middle Mouse Drag` | Pan the map |
 | `F1` | Open Help |
 
 ---

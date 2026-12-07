@@ -261,6 +261,28 @@ def transform_units(
     return transformed, new_w, new_h
 
 
+def line_cells(start: tuple[int, int], end: tuple[int, int]) -> Iterator[tuple[int, int]]:
+    """Yield an integer Bresenham line, including both endpoints."""
+    x, y = start
+    end_x, end_y = end
+    dx = abs(end_x - x)
+    dy = -abs(end_y - y)
+    step_x = 1 if x < end_x else -1
+    step_y = 1 if y < end_y else -1
+    error = dx + dy
+    while True:
+        yield x, y
+        if (x, y) == end:
+            return
+        twice_error = 2 * error
+        if twice_error >= dy:
+            error += dy
+            x += step_x
+        if twice_error <= dx:
+            error += dx
+            y += step_y
+
+
 def spiral_positions(origin_x: int, origin_y: int, radius: int) -> Iterator[tuple[int, int]]:
     """Yield nearby coordinates in deterministic nearest-first rings."""
     yield origin_x, origin_y
