@@ -142,7 +142,7 @@ To edit existing objects:
 - Copy/paste, duplicate, or delete selected objects.
 - Use the **Object List** tab to locate and inspect objects numerically.
 
-Placement checks help detect objects that are outside the map, overlapping invalid terrain, or otherwise suspicious.
+Placement checks cover map bounds, overlap, and land or water requirements. Town Hall-class buildings and gold mines need at least three clear tiles between their footprints. Flying units and ships start on even columns and rows, while oil patches start on odd columns and rows. Use **Tools → Map Audit Report** to find these placement problems on an existing map.
 
 ## 4. Configure players
 
