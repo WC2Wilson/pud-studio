@@ -5,7 +5,12 @@ from pathlib import Path
 from typing import Iterable, Optional, Any
 import colorsys
 import hashlib
+import os
+import stat
 import struct
+import tempfile
+
+from .game_assets import GameTileset
 
 try:
     from PIL import Image, ImageDraw
@@ -449,10 +454,11 @@ class PUDFile:
         result.description = description
         result.set_dimensions(width, height, fill_tile=fill_tile)
         count = width * height
+        sqm, regm = GameTileset.movement_values_for_tile(fill_tile)
         result.terrain = [fill_tile] * count
-        result.set_grid_words("SQM ", [1] * count)
+        result.set_grid_words("SQM ", [sqm] * count)
         result.set_grid_bytes("OILM", [0] * count)
-        result.set_grid_words("REGM", [0x4000] * count)
+        result.set_grid_words("REGM", [regm] * count)
         result.units = []
         # Make player 0 human and everyone else unused except neutral slot 15.
         result.set_player_bytes("OWNR", [5] + [3] * 14 + [2])
@@ -471,7 +477,31 @@ class PUDFile:
 
     def save(self, path: str | Path) -> None:
         path = Path(path)
-        path.write_bytes(self.to_bytes())
+        target = path.resolve()
+        try:
+            existing_mode = target.stat().st_mode
+        except FileNotFoundError:
+            existing_mode = None
+        else:
+            if not stat.S_ISREG(existing_mode):
+                raise OSError(f"Cannot overwrite a non-regular file: {path}")
+            # Respect the destination's write permissions before replacing it.
+            os.close(os.open(target, os.O_WRONLY))
+
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile(dir=target.parent, suffix=".tmp", delete=False) as stream:
+                temporary = Path(stream.name)
+                stream.write(self.to_bytes())
+                stream.flush()
+                if existing_mode is not None:
+                    temporary.chmod(stat.S_IMODE(existing_mode))
+                os.fsync(stream.fileno())
+            temporary.replace(target)
+            temporary = None
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
         self.source_path = path
 
     def sha256(self) -> str:
@@ -939,10 +969,31 @@ def deterministic_color(value: int) -> tuple[int, int, int]:
     return int(r * 255), int(g * 255), int(b * 255)
 
 
+FALLBACK_TERRAIN_COLORS = {
+    "light_water": (62, 126, 163),
+    "dark_water": (39, 83, 139),
+    "light_coast": (182, 157, 105),
+    "dark_coast": (148, 111, 78),
+    "light_ground": (106, 145, 74),
+    "dark_ground": (75, 114, 57),
+    "forest": (43, 91, 59),
+    "mountains": (119, 126, 131),
+    "human_wall": (154, 160, 170),
+    "orc_wall": (131, 99, 85),
+}
+
+
 def deterministic_tile(tile_id: int, size: int):
     if Image is None:
         return None
-    image = Image.new("RGB", (size, size), deterministic_color(tile_id))
+    material = GameTileset.material_from_tile_id(tile_id)
+    color = FALLBACK_TERRAIN_COLORS.get(material)
+    if color is None:
+        color = deterministic_color(tile_id)
+    else:
+        shade = (tile_id & 0xF) - 7
+        color = tuple(channel + shade for channel in color)
+    image = Image.new("RGB", (size, size), color)
     if ImageDraw and size >= 16:
         draw = ImageDraw.Draw(image)
         text = f"{tile_id:04X}"
@@ -951,61 +1002,23 @@ def deterministic_tile(tile_id: int, size: int):
     return image
 
 
-def render_layer(pud: PUDFile, layer: str, tile_pixels: int, atlas: Optional[object] = None):
+def render_layer(
+    pud: PUDFile,
+    layer: str,
+    tile_pixels: int,
+    atlas: Optional[object] = None,
+    *,
+    tile_bounds: tuple[int, int, int, int] | None = None,
+):
+    """Render the full layer or a tile rectangle with exclusive right/bottom edges."""
     if Image is None:
         raise RuntimeError("Pillow is required for map rendering.")
     width, height = pud.dimensions
-    result = Image.new("RGB", (width * tile_pixels, height * tile_pixels), "black")
-
-    if layer == "Terrain":
-        values = pud.terrain
-        cache: dict[int, object] = {}
-        for index, value in enumerate(values):
-            tile = cache.get(value)
-            if tile is None:
-                tile = atlas.tile(value, tile_pixels) if atlas else deterministic_tile(value, tile_pixels)
-                cache[value] = tile
-            result.paste(tile, ((index % width) * tile_pixels, (index // width) * tile_pixels))
-        return result
-
-    if layer == "Buildability":
-        values = pud.terrain
-        # Colors intentionally read as a gameplay heat map rather than terrain art:
-        # green=buildable grass, amber=walkable mud, blue=water,
-        # cyan=shoreline/transition, red=blocked, gray=unknown.
-        class_colors = {
-            "buildable": (38, 176, 74),
-            "walkable": (190, 142, 48),
-            "water": (40, 98, 190),
-            "shore": (68, 174, 190),
-            "blocked": (176, 54, 50),
-            "other": (110, 110, 110),
-        }
-        cache: dict[int, object] = {}
-        for index, value in enumerate(values):
-            tile = cache.get(value)
-            if tile is None:
-                if atlas is not None and hasattr(atlas, "tile_corner_materials"):
-                    corners = atlas.tile_corner_materials(value)
-                    materials = set(corners)
-                    if materials == {"light_ground"}:
-                        cls = "buildable"
-                    elif materials <= {"light_ground", "dark_ground"}:
-                        cls = "walkable"
-                    elif materials <= {"light_water", "dark_water"}:
-                        cls = "water"
-                    elif materials & {"light_water", "dark_water", "light_coast", "dark_coast"}:
-                        cls = "shore"
-                    elif materials & {"forest", "mountains", "human_wall", "orc_wall"}:
-                        cls = "blocked"
-                    else:
-                        cls = "other"
-                    tile = Image.new("RGB", (tile_pixels, tile_pixels), class_colors[cls])
-                else:
-                    tile = deterministic_tile(value, tile_pixels)
-                cache[value] = tile
-            result.paste(tile, ((index % width) * tile_pixels, (index // width) * tile_pixels))
-        return result
+    left, top, right, bottom = tile_bounds if tile_bounds is not None else (0, 0, width, height)
+    if not (0 <= left < right <= width and 0 <= top < bottom <= height):
+        raise ValueError("Render bounds must fit inside the map.")
+    tile_size = (tile_pixels, tile_pixels)
+    result = Image.new("RGB", ((right - left) * tile_pixels, (bottom - top) * tile_pixels))
 
     if layer == "SQM Pathing":
         values = pud.grid_words("SQM ")
@@ -1016,15 +1029,38 @@ def render_layer(pud: PUDFile, layer: str, tile_pixels: int, atlas: Optional[obj
     else:
         values = pud.terrain
 
-    cache: dict[int, object] = {}
-    for index, value in enumerate(values):
-        tile = cache.get(value)
-        if tile is None:
-            if layer == "Oil Map":
-                shade = value & 0xFF
-                tile = Image.new("RGB", (tile_pixels, tile_pixels), (shade, shade, shade))
+    def tile_for(value):
+        if layer == "Terrain":
+            return atlas.tile(value, tile_pixels) if atlas else deterministic_tile(value, tile_pixels)
+        if layer == "Buildability":
+            if atlas is None or not hasattr(atlas, "tile_corner_materials"):
+                return deterministic_tile(value, tile_pixels)
+            materials = set(atlas.tile_corner_materials(value))
+            if materials == {"light_ground"}:
+                color = (38, 176, 74)
+            elif materials <= {"light_ground", "dark_ground"}:
+                color = (190, 142, 48)
+            elif materials <= {"light_water", "dark_water"}:
+                color = (40, 98, 190)
+            elif materials & {"light_water", "dark_water", "light_coast", "dark_coast"}:
+                color = (68, 174, 190)
+            elif materials & {"forest", "mountains", "human_wall", "orc_wall"}:
+                color = (176, 54, 50)
             else:
-                tile = Image.new("RGB", (tile_pixels, tile_pixels), deterministic_color(value))
-            cache[value] = tile
-        result.paste(tile, ((index % width) * tile_pixels, (index // width) * tile_pixels))
+                color = (110, 110, 110)
+        elif layer == "Oil Map":
+            shade = value & 0xFF
+            color = (shade, shade, shade)
+        else:
+            color = deterministic_color(value)
+        return Image.new("RGB", tile_size, color)
+
+    cache: dict[int, object] = {}
+    for local_y, y in enumerate(range(top, bottom)):
+        row_start = y * width
+        for local_x, value in enumerate(values[row_start + left:row_start + right]):
+            tile = cache.get(value)
+            if tile is None:
+                tile = cache[value] = tile_for(value)
+            result.paste(tile, (local_x * tile_pixels, local_y * tile_pixels))
     return result

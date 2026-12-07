@@ -7,6 +7,7 @@ from typing import Callable, Iterable, Optional
 
 from .pud_core import MAX_MAP_DIMENSION, MIN_MAP_DIMENSION, UnitRecord
 from .game_assets import MASK_TO_SHAPE, PAIR_TO_TRANSITION, TRANSITION_PAIRS
+from .map_tools import line_cells
 from .terrain_autotile import (
     invalid_lattice_tiles,
     lattice_from_material_grid,
@@ -489,24 +490,9 @@ class ProceduralMapGenerator:
                     self.grid[self._index(x, y)] = material
 
     def _draw_line(self, a: tuple[int, int], b: tuple[int, int], width: int, material: str) -> None:
-        x0, y0 = a
-        x1, y1 = b
-        dx = abs(x1 - x0)
-        sx = 1 if x0 < x1 else -1
-        dy = -abs(y1 - y0)
-        sy = 1 if y0 < y1 else -1
-        error = dx + dy
-        while True:
-            self._draw_disk(x0, y0, max(0, width - 1), material)
-            if x0 == x1 and y0 == y1:
-                break
-            twice = 2 * error
-            if twice >= dy:
-                error += dy
-                x0 += sx
-            if twice <= dx:
-                error += dx
-                y0 += sy
+        radius = max(0, width - 1)
+        for x, y in line_cells(a, b):
+            self._draw_disk(x, y, radius, material)
 
     def _network_edges(self, starts: list[tuple[int, int]]) -> list[tuple[int, int]]:
         count = len(starts)
@@ -929,26 +915,7 @@ class ProceduralMapGenerator:
     @staticmethod
     def _line_cells(a: tuple[int, int], b: tuple[int, int]) -> list[tuple[int, int]]:
         """Integer Bresenham line used for protected base-access corridors."""
-        x1, y1 = a
-        x2, y2 = b
-        cells: list[tuple[int, int]] = []
-        dx = abs(x2 - x1)
-        sx = 1 if x1 < x2 else -1
-        dy = -abs(y2 - y1)
-        sy = 1 if y1 < y2 else -1
-        error = dx + dy
-        while True:
-            cells.append((x1, y1))
-            if x1 == x2 and y1 == y2:
-                break
-            twice = 2 * error
-            if twice >= dy:
-                error += dy
-                x1 += sx
-            if twice <= dx:
-                error += dx
-                y1 += sy
-        return cells
+        return list(line_cells(a, b))
 
     def _rect_access_point(self, unit: UnitRecord, toward: tuple[int, int]) -> tuple[int, int]:
         fw, fh = self.footprint_for(unit.type_id)

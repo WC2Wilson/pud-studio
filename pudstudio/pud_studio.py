@@ -11,6 +11,7 @@ import traceback
 import webbrowser
 from datetime import datetime
 from collections import Counter, deque
+from dataclasses import dataclass
 from pathlib import Path
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
@@ -35,6 +36,7 @@ from .pud_core import (
     UnitRecord,
     UDTAData,
     UGRDData,
+    ValidationIssue,
     RESOURCE_STEP,
     render_layer,
 )
@@ -49,6 +51,7 @@ from .game_assets import (
     CATEGORY_LABELS,
     ERA_NAMES,
     MATERIAL_LABELS,
+    SOLID_GROUPS,
     GameAssetError,
     GameAssetManager,
     GameTileset,
@@ -63,6 +66,7 @@ from .generator_randomize import (
 from .map_tools import (
     connected_region_sizes,
     fairness_spread,
+    line_cells,
     material_grid,
     matching_unit_indices,
     nearest_legal_position,
@@ -103,6 +107,7 @@ UI_MUTED = "#9aa8b7"
 UI_ACCENT = "#3c8dde"
 UI_SELECTED = "#2f6fae"
 MAP_SIZE_VALUES = tuple(str(value) for value in MAP_SIZE_PRESETS)
+ZOOM_TILE_PIXELS = (4, 8, 16, 32, 64, 128)
 
 TERRAIN_TOOLS = ("Brush", "Fill", "Rectangle", "Picker")
 OBJECT_TOOLS = ("Place Object", "Select / Drag Objects", "Delete Object")
@@ -180,6 +185,15 @@ UPGRADE_NAMES = (
 )
 
 
+@dataclass
+class _MapDocument:
+    """The file and clean revision shared by one map's history entries."""
+
+    path: Path | None = None
+    clean_bytes: bytes | None = None
+    metadata_draft: tuple[str | None, ...] = (None, None, None)
+
+
 class PUDStudio(tk.Tk):
     def __init__(self):
         super().__init__()
@@ -205,24 +219,26 @@ class PUDStudio(tk.Tk):
         self.atlas: GameTileset | None = None
 
         self.pud: PUDFile | None = None
-        self.path: Path | None = None
+        self._document = _MapDocument()
         self.dirty = False
+        self._metadata_form_document = self._document
+        self._metadata_form_baseline = ("", "", "")
 
-        self.undo_stack: list[bytes] = []
-        self.redo_stack: list[bytes] = []
+        self.undo_stack: list[tuple[_MapDocument, bytes]] = []
+        self.redo_stack: list[tuple[_MapDocument, bytes]] = []
         self.max_undo = 30
-        self._gesture_snapshot_taken = False
+        self._brush_stroke_map: PUDFile | None = None
+        self._brush_stroke_tile: tuple[int, int] | None = None
 
-        self.zoom = 0.25
         self.tile_pixels = 8
         self.layer = "Terrain"
         self.tool = "Brush"
         self.brush_tile = 0x50
         self.grid_enabled = False
         self.units_enabled = True
-        self.render_image = None
         self.photo = None
-        self.map_image_item = None
+        self._rendered_tile_bounds: tuple[int, int, int, int] | None = None
+        self._canvas_panning = False
         self.rectangle_start = None
         self.rectangle_preview = None
         self.selected_unit_index: int | None = None
@@ -254,7 +270,7 @@ class PUDStudio(tk.Tk):
         self.canvas_hud_var = tk.StringVar(value="Hover the map for live terrain/gameplay details")
         self.status_context_var = tk.StringVar(value="")
         self._render_after_id = None
-        self._overlay_after_id = None
+        self._viewport_after_id = None
         self._paint_render_delay_ms = 65
 
         # Shared object-placement state is created before the Map tab so the
@@ -280,7 +296,7 @@ class PUDStudio(tk.Tk):
         self._bind_shortcuts()
         self.bind_all("<F1>", lambda _event: self.open_help())
 
-        self.new_map(128, 128, 0x50, prompt=False, era=0)
+        self.new_map(128, 128, 0x50, prompt=False, era=0, pristine=True)
         self.after(50, self._try_open_cli_path)
         self.after(250, self._start_saved_unit_assets_background)
 
@@ -488,19 +504,7 @@ class PUDStudio(tk.Tk):
     def _default_solid_tile(self, material: str, era: int) -> int:
         if self.atlas and self.atlas.era == era:
             return self.atlas.choose_solid(material, 0, 0, randomize=False)
-        fallback = {
-            "light_water": 0x10,
-            "dark_water": 0x20,
-            "light_coast": 0x30,
-            "dark_coast": 0x40,
-            "light_ground": 0x50,
-            "dark_ground": 0x60,
-            "forest": 0x70,
-            "mountains": 0x80,
-            "human_wall": 0x90,
-            "orc_wall": 0xA0,
-        }
-        return fallback.get(material, 0x50)
+        return SOLID_GROUPS.get(material, SOLID_GROUPS["light_ground"]) << 4
 
     def _update_unit_name_from_combo(self):
         type_id = self._combo_int(self.unit_vars["type"].get(), None)
@@ -692,7 +696,7 @@ class PUDStudio(tk.Tk):
         self.game_asset_manager.clear()
         self.unit_asset_manager.clear()
         self.atlas = None
-        self.asset_status_var.set("No Warcraft II game tileset loaded")
+        self.asset_status_var.set("Game graphics unavailable. Smart Terrain paints solid tiles.")
         self.refresh_palette()
         self.refresh_object_palette()
         self.refresh_map_render()
@@ -732,7 +736,7 @@ class PUDStudio(tk.Tk):
         except Exception as exc:
             self.atlas = None
             root_text = str(self.game_asset_manager.root) if self.game_asset_manager.root else "not configured"
-            self.asset_status_var.set(f"Game tiles unavailable — {root_text}")
+            self.asset_status_var.set(f"Game graphics unavailable ({root_text}). Smart Terrain paints solid tiles.")
             if show_errors:
                 messagebox.showerror("Tileset unavailable", str(exc))
             return False
@@ -787,7 +791,7 @@ class PUDStudio(tk.Tk):
         return lattice
 
     def _sync_movement_for_cells(self, terrain: list[int], cells: set[tuple[int, int]], force: bool = False):
-        if not self.pud or not self.atlas or not (force or self.sync_movement_var.get()):
+        if not self.pud or not cells or not (force or self.sync_movement_var.get()):
             return
         width, height = self.pud.dimensions
         sqm = self.pud.grid_words("SQM ", default=1)
@@ -795,10 +799,13 @@ class PUDStudio(tk.Tk):
         for x, y in cells:
             if not (0 <= x < width and 0 <= y < height):
                 continue
-            corners = self.atlas.tile_corner_materials(terrain[y * width + x])
-            sqm_value, regm_value = self.atlas.movement_values(corners)
-            sqm[y * width + x] = sqm_value
-            regm[y * width + x] = regm_value
+            index = y * width + x
+            tile_id = terrain[index]
+            if self.atlas:
+                values = self.atlas.movement_values(self.atlas.tile_corner_materials(tile_id))
+            else:
+                values = GameTileset.movement_values_for_tile(tile_id)
+            sqm[index], regm[index] = values
         self.pud.set_grid_words("SQM ", sqm)
         self.pud.set_grid_words("REGM", regm)
 
@@ -820,20 +827,15 @@ class PUDStudio(tk.Tk):
             self._invalidate_smart_cache()
             return
 
-        if not self.atlas:
-            self.status_var.set("Smart placement requires configured Warcraft II game tiles. Falling back to raw tile.")
-            for x, y in cells_set:
-                terrain[y * width + x] = self.brush_tile
-            self.pud.terrain = terrain
-            self._invalidate_smart_cache()
-            return
-
         material = self._selected_material()
         randomize = self.random_variants_var.get()
 
-        if mode == "Solid Material":
+        if mode == "Solid Material" or self.atlas is None:
+            default_tile = self._default_solid_tile(material, self.pud.effective_era)
             for x, y in cells_set:
-                terrain[y * width + x] = self.atlas.choose_solid(material, x, y, randomize)
+                terrain[y * width + x] = (
+                    self.atlas.choose_solid(material, x, y, randomize) if self.atlas else default_tile
+                )
             self.pud.terrain = terrain
             self._sync_movement_for_cells(terrain, cells_set)
             self._invalidate_smart_cache()
@@ -881,8 +883,12 @@ class PUDStudio(tk.Tk):
                 return material == target_material
         else:
             target_tile = terrain[start_y * width + start_x]
+            target_material = GameTileset.material_from_tile_id(target_tile)
             def matches(x, y):
-                return terrain[y * width + x] == target_tile
+                tile_id = terrain[y * width + x]
+                if target_material is not None:
+                    return GameTileset.material_from_tile_id(tile_id) == target_material
+                return tile_id == target_tile
 
         visited = set()
         queue = deque([(start_x, start_y)])
@@ -959,7 +965,7 @@ class PUDStudio(tk.Tk):
 
         tools_menu = tk.Menu(menu, tearoff=False)
         tools_menu.add_command(label="Round-Trip Integrity Test", command=self.roundtrip_test)
-        tools_menu.add_command(label="Run Validation", command=self.refresh_validation)
+        tools_menu.add_command(label="Run Validation", accelerator="F5", command=self.run_validation)
         tools_menu.add_command(label="Repair Smart Terrain / Shorelines", command=self.repair_smart_terrain)
         tools_menu.add_command(label="Replace Terrain Material…", command=self.replace_terrain_material_dialog)
         tools_menu.add_command(label="Generate Custom Map…", command=self.generate_custom_map_dialog)
@@ -1005,7 +1011,7 @@ class PUDStudio(tk.Tk):
         ttk.Button(commandbar, text="Redo", command=self.redo).pack(side="left", padx=2)
         ttk.Separator(commandbar, orient="vertical").pack(side="left", fill="y", padx=8, pady=2)
         ttk.Button(commandbar, text="Generate World", command=self.generate_custom_map_dialog).pack(side="left", padx=2)
-        ttk.Button(commandbar, text="Validate", command=self.refresh_validation).pack(side="left", padx=2)
+        ttk.Button(commandbar, text="Validate", command=self.run_validation).pack(side="left", padx=2)
         ttk.Button(commandbar, text="Help  F1", command=self.open_help).pack(side="right", padx=2)
 
         self.status_var = tk.StringVar(value="Ready")
@@ -1060,7 +1066,7 @@ class PUDStudio(tk.Tk):
         self.bind_all("<Control-Key-1>", lambda _e: self._set_edit_mode("Terrain"))
         self.bind_all("<Control-Key-2>", lambda _e: self._set_edit_mode("Objects"))
         self.bind_all("<Control-g>", lambda _e: self.generate_custom_map_dialog())
-        self.bind_all("<F5>", lambda _e: self.refresh_validation())
+        self.bind("<F5>", self.run_validation)
 
     # ------------------------------------------------------------------
     # Map tab
@@ -1074,7 +1080,7 @@ class PUDStudio(tk.Tk):
         high Windows display scaling.
         """
         shell = ttk.Frame(parent, width=width + 20)
-        panel_canvas = tk.Canvas(shell, highlightthickness=0, borderwidth=0)
+        panel_canvas = tk.Canvas(shell, width=width, highlightthickness=0, borderwidth=0)
         vbar = ttk.Scrollbar(shell, orient="vertical", command=panel_canvas.yview)
         hbar = ttk.Scrollbar(shell, orient="horizontal", command=panel_canvas.xview)
         panel_canvas.configure(xscrollcommand=hbar.set, yscrollcommand=vbar.set)
@@ -1195,6 +1201,7 @@ class PUDStudio(tk.Tk):
             ttk.Button(
                 terrain_actions,
                 text=label,
+                width=0,
                 command=lambda key=material_key: self._set_smart_material(key),
             ).grid(row=2, column=column, sticky="ew", padx=3, pady=3)
             terrain_actions.columnconfigure(column, weight=1)
@@ -1210,17 +1217,17 @@ class PUDStudio(tk.Tk):
         ).grid(row=3, column=1, sticky="ew", padx=3, pady=5)
         self.brush_var = tk.StringVar(value="0x0050")
         ttk.Entry(terrain_actions, textvariable=self.brush_var, width=10).grid(row=3, column=2, sticky="ew", padx=3, pady=5)
-        ttk.Button(terrain_actions, text="Use ID", command=self.set_brush_from_entry).grid(
+        ttk.Button(terrain_actions, text="Use ID", width=0, command=self.set_brush_from_entry).grid(
             row=3, column=3, sticky="ew", padx=3, pady=5
         )
 
         self.random_variants_var = tk.BooleanVar(value=True)
         self.sync_movement_var = tk.BooleanVar(value=True)
         ttk.Checkbutton(terrain_actions, text="Natural visual variants", variable=self.random_variants_var).grid(
-            row=4, column=0, columnspan=2, sticky="w", padx=6, pady=2
+            row=4, column=0, columnspan=4, sticky="w", padx=6, pady=2
         )
         ttk.Checkbutton(terrain_actions, text="Keep movement maps synchronized", variable=self.sync_movement_var).grid(
-            row=4, column=2, columnspan=2, sticky="w", padx=6, pady=2
+            row=5, column=0, columnspan=4, sticky="w", padx=6, pady=2
         )
 
         self.tool_var = tk.StringVar(value="Brush")
@@ -1267,7 +1274,7 @@ class PUDStudio(tk.Tk):
             state="readonly",
             textvariable=self.object_category_var,
             values=("All Objects",) + OBJECT_CATEGORY_ORDER,
-            width=20,
+            width=17,
         )
         object_category.pack(side="left", fill="x", expand=True)
         object_category.bind("<<ComboboxSelected>>", lambda _e: self.refresh_object_palette())
@@ -1277,7 +1284,7 @@ class PUDStudio(tk.Tk):
             state="readonly",
             textvariable=self.object_owner_var,
             values=PLAYER_LABELS,
-            width=22,
+            width=18,
         )
         owner_combo.pack(side="left", fill="x", expand=True, padx=(6, 0))
         owner_combo.bind("<<ComboboxSelected>>", self._object_owner_changed)
@@ -1360,10 +1367,10 @@ class PUDStudio(tk.Tk):
             command=self._edit_mode_changed,
             style="Tool.TRadiobutton",
         ).pack(side="left", padx=2, pady=3)
-        self.edit_mode_help_var = tk.StringVar(value="Paint terrain with legal Warcraft II transitions.")
-        ttk.Label(modebar, textvariable=self.edit_mode_help_var, style="Muted.TLabel").pack(
-            side="left", padx=10, pady=3
-        )
+        self.grid_var = tk.BooleanVar(value=False)
+        self.units_var = tk.BooleanVar(value=True)
+        ttk.Checkbutton(modebar, text="Grid", variable=self.grid_var, command=self._toggle_grid).pack(side="left", padx=2)
+        ttk.Checkbutton(modebar, text="Objects", variable=self.units_var, command=self._toggle_units).pack(side="left", padx=2)
 
         toolbar = ttk.Frame(center)
         toolbar.pack(fill="x", padx=4, pady=(0, 4))
@@ -1371,37 +1378,33 @@ class PUDStudio(tk.Tk):
         self.layer_combo = ttk.Combobox(
             toolbar,
             state="readonly",
-            width=18,
+            width=14,
             values=("Terrain", "Buildability", "SQM Pathing", "Oil Map", "Region Map"),
         )
         self.layer_combo.set("Terrain")
-        self.layer_combo.pack(side="left", padx=(4, 12))
+        self.layer_combo.pack(side="left", padx=(4, 8))
         self.layer_combo.bind("<<ComboboxSelected>>", self._layer_changed)
         ttk.Label(toolbar, text="Zoom").pack(side="left")
         self.zoom_combo = ttk.Combobox(
             toolbar,
             state="readonly",
             width=8,
-            values=("12.5%", "25%", "50%", "100%", "200%", "400%"),
+            values=tuple(f"{pixels * 3.125:g}%" for pixels in ZOOM_TILE_PIXELS),
         )
         self.zoom_combo.set("25%")
-        self.zoom_combo.pack(side="left", padx=(4, 12))
+        self.zoom_combo.pack(side="left", padx=(4, 3))
         self.zoom_combo.bind("<<ComboboxSelected>>", self._zoom_changed)
-        self.grid_var = tk.BooleanVar(value=False)
-        self.units_var = tk.BooleanVar(value=True)
-        ttk.Checkbutton(toolbar, text="Grid", variable=self.grid_var, command=self._toggle_grid).pack(side="left", padx=6)
-        ttk.Checkbutton(toolbar, text="Objects", variable=self.units_var, command=self._toggle_units).pack(side="left", padx=6)
-        ttk.Button(toolbar, text="Undo", command=self.undo).pack(side="right", padx=2)
-        ttk.Button(toolbar, text="Redo", command=self.redo).pack(side="right", padx=2)
+        ttk.Button(toolbar, text="Fit Map", width=0, command=self._fit_map).pack(side="left", padx=(0, 4))
 
         overlaybar = ttk.Frame(center)
         overlaybar.pack(fill="x", padx=4, pady=(0, 4))
-        ttk.Label(overlaybar, text="Live overlays:", style="Muted.TLabel").pack(side="left", padx=(4, 6))
-        ttk.Checkbutton(overlaybar, text="Buildability", variable=self.buildability_overlay_var, command=self._overlay_toggle_changed).pack(side="left", padx=4)
-        ttk.Checkbutton(overlaybar, text="Attack range", variable=self.attack_range_var, command=self._overlay_toggle_changed).pack(side="left", padx=4)
-        ttk.Checkbutton(overlaybar, text="Sight range", variable=self.sight_range_var, command=self._overlay_toggle_changed).pack(side="left", padx=4)
-        ttk.Checkbutton(overlaybar, text="AI ranges", variable=self.ai_range_var, command=self._overlay_toggle_changed).pack(side="left", padx=4)
-        ttk.Checkbutton(overlaybar, text="Brush preview", variable=self.brush_preview_enabled_var, command=self._overlay_toggle_changed).pack(side="left", padx=4)
+        ttk.Label(overlaybar, text="Ranges", style="Muted.TLabel").pack(side="left", padx=(0, 4))
+        ttk.Checkbutton(overlaybar, text="Attack", variable=self.attack_range_var, command=self._overlay_toggle_changed).pack(side="left", padx=2)
+        ttk.Checkbutton(overlaybar, text="Sight", variable=self.sight_range_var, command=self._overlay_toggle_changed).pack(side="left", padx=2)
+        ttk.Checkbutton(overlaybar, text="AI", variable=self.ai_range_var, command=self._overlay_toggle_changed).pack(side="left", padx=2)
+        ttk.Separator(overlaybar, orient="vertical").pack(side="left", fill="y", padx=4, pady=2)
+        ttk.Checkbutton(overlaybar, text="Buildability", variable=self.buildability_overlay_var, command=self._overlay_toggle_changed).pack(side="left", padx=2)
+        ttk.Checkbutton(overlaybar, text="Brush preview", variable=self.brush_preview_enabled_var, command=self._overlay_toggle_changed).pack(side="left", padx=2)
 
         canvas_frame = ttk.Frame(center)
         canvas_frame.pack(fill="both", expand=True)
@@ -1412,8 +1415,8 @@ class PUDStudio(tk.Tk):
             highlightbackground="#34404c",
             highlightcolor="#3c8dde",
         )
-        self.map_hbar = ttk.Scrollbar(canvas_frame, orient="horizontal", command=self._canvas_xview)
-        self.map_vbar = ttk.Scrollbar(canvas_frame, orient="vertical", command=self._canvas_yview)
+        self.map_hbar = ttk.Scrollbar(canvas_frame, orient="horizontal", command=self.canvas.xview)
+        self.map_vbar = ttk.Scrollbar(canvas_frame, orient="vertical", command=self.canvas.yview)
         self.canvas.configure(xscrollcommand=self._canvas_xscroll, yscrollcommand=self._canvas_yscroll)
         self.canvas.grid(row=0, column=0, sticky="nsew")
         self.map_vbar.grid(row=0, column=1, sticky="ns")
@@ -1431,13 +1434,16 @@ class PUDStudio(tk.Tk):
         self.canvas.bind("<Button-1>", self._canvas_left_down)
         self.canvas.bind("<B1-Motion>", self._canvas_left_drag)
         self.canvas.bind("<ButtonRelease-1>", self._canvas_left_up)
+        self.canvas.bind("<ButtonPress-2>", self._canvas_pan_start)
+        self.canvas.bind("<B2-Motion>", self._canvas_pan_drag)
+        self.canvas.bind("<ButtonRelease-2>", self._canvas_pan_end)
         self.canvas.bind("<Button-3>", self._canvas_right_click)
         self.canvas.bind("<Motion>", self._canvas_motion)
         self.canvas.bind("<MouseWheel>", self._canvas_mousewheel)
-        self.canvas.bind("<Button-4>", self._canvas_mousewheel)
-        self.canvas.bind("<Button-5>", self._canvas_mousewheel)
+        self.canvas.bind("<Button-4>", lambda event: self._canvas_mousewheel(event, direction=-1))
+        self.canvas.bind("<Button-5>", lambda event: self._canvas_mousewheel(event, direction=1))
         self.canvas.bind("<Leave>", lambda _e: self._clear_brush_preview())
-        self.canvas.bind("<Configure>", lambda _e: self._schedule_overlay_redraw())
+        self.canvas.bind("<Configure>", self._schedule_viewport_refresh)
 
         self.object_context_menu = tk.Menu(
             self.canvas,
@@ -1474,6 +1480,8 @@ class PUDStudio(tk.Tk):
         ttk.Button(metadata, text="Apply Map Settings", command=self.apply_metadata).grid(
             row=2, column=0, columnspan=2, sticky="ew", padx=6, pady=(0, 6)
         )
+        for variable in (self.desc_var, self.era_var, self.erax_var):
+            variable.trace_add("write", lambda *_args: self._update_title())
         metadata.columnconfigure(0, weight=1)
         metadata.columnconfigure(1, weight=1)
 
@@ -1539,7 +1547,7 @@ class PUDStudio(tk.Tk):
         )
         ttk.Button(quick, text="Generate Custom Map", command=self.generate_custom_map_dialog).pack(fill="x", padx=6, pady=4)
         ttk.Button(quick, text="Repair Terrain & Shores", command=self.repair_smart_terrain).pack(fill="x", padx=6, pady=4)
-        ttk.Button(quick, text="Validate Map", command=self.refresh_validation).pack(fill="x", padx=6, pady=4)
+        ttk.Button(quick, text="Validate Map", command=self.run_validation).pack(fill="x", padx=6, pady=4)
         ttk.Button(quick, text="Export Map PNG", command=self.export_map_png).pack(fill="x", padx=6, pady=4)
 
         self.refresh_object_palette()
@@ -2227,19 +2235,29 @@ class PUDStudio(tk.Tk):
     def _build_validation_tab(self):
         buttons = ttk.Frame(self.validation_tab)
         buttons.pack(fill="x", padx=8, pady=8)
-        ttk.Button(buttons, text="Run Validation", command=self.refresh_validation).pack(side="left", padx=4)
+        ttk.Button(buttons, text="Run Validation", command=self.run_validation).pack(side="left", padx=4)
         ttk.Button(buttons, text="Copy Report", command=self.copy_validation).pack(side="left", padx=4)
         ttk.Button(buttons, text="Export JSON…", command=self.export_analysis_json).pack(side="left", padx=4)
+        self.validation_summary_var = tk.StringVar()
+        ttk.Label(buttons, textvariable=self.validation_summary_var).pack(side="right", padx=4)
 
-        self.validation_text = tk.Text(self.validation_tab, wrap="word", font=("Consolas", 10))
-        self.validation_text.pack(fill="both", expand=True, padx=8, pady=(0, 8))
+        report = ttk.Frame(self.validation_tab)
+        report.pack(fill="both", expand=True, padx=8, pady=(0, 8))
+        self.validation_text = tk.Text(report, wrap="word", font=("Consolas", 10), state="disabled")
+        scrollbar = ttk.Scrollbar(report, orient="vertical", command=self.validation_text.yview)
+        scrollbar.pack(side="right", fill="y")
+        self.validation_text.pack(side="left", fill="both", expand=True)
+        self.validation_text.configure(yscrollcommand=scrollbar.set)
+        self.validation_text.tag_configure("error", foreground="#ffa5aa")
+        self.validation_text.tag_configure("warning", foreground="#ffcf83")
+        self.validation_text.tag_configure("info", foreground=UI_MUTED)
 
     # ------------------------------------------------------------------
     # File actions and undo
     # ------------------------------------------------------------------
 
     def confirm_discard(self) -> bool:
-        if not self.dirty:
+        if not self.dirty and self._metadata_form_values() == self._metadata_form_baseline:
             return True
         answer = messagebox.askyesnocancel("Unsaved changes", "Save changes before continuing?")
         if answer is None:
@@ -2307,16 +2325,18 @@ class PUDStudio(tk.Tk):
         prompt: bool = True,
         era: int = 0,
         description: str = "New PUD Studio map",
+        *,
+        pristine: bool = False,
     ):
         if prompt and not self.confirm_discard():
             return
         self.pud = PUDFile.blank_from_template(self.template, width, height, fill_tile, description=description)
         self.pud.era = era
         self.pud.erax = None
-        self.path = None
+        self._document = _MapDocument(clean_bytes=self.pud.to_bytes() if pristine else None)
         self.undo_stack.clear()
         self.redo_stack.clear()
-        self.dirty = True
+        self.dirty = not pristine
         self._invalidate_smart_cache()
         self.load_assets_for_current_map(show_errors=False)
         self.refresh_all()
@@ -2332,11 +2352,16 @@ class PUDStudio(tk.Tk):
     def open_path(self, path: Path):
         try:
             pud = PUDFile.load(path)
+            width, height = pud.dimensions
+            if not all(MIN_MAP_DIMENSION <= size <= MAX_MAP_DIMENSION for size in (width, height)):
+                raise PUDFormatError(f"Cannot open {width}×{height} maps. Each dimension must be {MIN_MAP_DIMENSION}–{MAX_MAP_DIMENSION}.")
+            pud.require_chunk("ERA ")
+            pud.require_chunk("MTXM")
         except Exception as exc:
             messagebox.showerror("Open failed", str(exc))
             return
         self.pud = pud
-        self.path = path
+        self._document = _MapDocument(path, pud.to_bytes())
         self.undo_stack.clear()
         self.redo_stack.clear()
         self.dirty = False
@@ -2346,20 +2371,8 @@ class PUDStudio(tk.Tk):
         self.status_var.set(f"Opened {path.name}. SHA-256 {pud.sha256()[:16]}…")
 
     def save(self) -> bool:
-        if not self.pud:
-            return False
-        self.apply_metadata(silent=True)
-        if not self.path:
-            return self.save_as()
-        try:
-            self.pud.save(self.path)
-            self.dirty = False
-            self._update_title()
-            self.status_var.set(f"Saved {self.path.name}.")
-            return True
-        except Exception as exc:
-            messagebox.showerror("Save failed", str(exc))
-            return False
+        path = self._document.path
+        return self._save_to_path(path) if path is not None else self.save_as()
 
     def save_as(self) -> bool:
         if not self.pud:
@@ -2371,8 +2384,31 @@ class PUDStudio(tk.Tk):
         )
         if not path:
             return False
-        self.path = Path(path)
-        return self.save()
+        return self._save_to_path(Path(path))
+
+    def _save_to_path(self, path: Path) -> bool:
+        if not self.pud:
+            return False
+        try:
+            candidate = self._map_with_metadata_edits()
+            candidate.save(path)
+        except Exception as exc:
+            messagebox.showerror("Save failed", str(exc))
+            return False
+        clean_bytes = candidate.to_bytes()
+        saved_target = os.path.realpath(path)
+        # A replacement map can be saved over a file still present in history.
+        for document, _ in self.undo_stack + self.redo_stack:
+            if document.path is not None and os.path.realpath(document.path) == saved_target:
+                document.clean_bytes = clean_bytes
+        self._document.path = path
+        self._document.clean_bytes = clean_bytes
+        self.pud.source_path = path
+        self._accept_metadata_edits(candidate)
+        self.dirty = False
+        self._update_title()
+        self.status_var.set(f"Saved {path.name}.")
+        return True
 
     def _choose_graphic_tiles(self, parent, initial_ids: list[int]) -> list[int] | None:
         if not self.atlas or not self.pud:
@@ -3472,8 +3508,6 @@ class PUDStudio(tk.Tk):
 
                 progress_var.set("Building terrain, shaping coherent biomes, carving natural clearings/rivers, balancing starts, and selecting the best quality pass…")
                 dialog.update_idletasks()
-                original = self.pud
-                self.push_undo()
                 creating_new = target_var.get() == "Create a new generated map"
                 if creating_new:
                     candidate = PUDFile.blank_from_template(
@@ -3483,7 +3517,7 @@ class PUDStudio(tk.Tk):
                     candidate.era = era
                     candidate.erax = None
                 else:
-                    candidate = self.pud
+                    candidate = self.pud.clone()
                     width, height = candidate.dimensions
                     candidate.description = description_var.get().strip() or candidate.description
                     candidate.era = era
@@ -3555,10 +3589,11 @@ class PUDStudio(tk.Tk):
                 candidate.set_player_words("SLBR", start_lumber)
                 candidate.set_player_words("SOIL", start_oil)
 
+                self.push_undo()
                 self.pud = candidate
                 self.atlas = generation_atlas
                 if creating_new:
-                    self.path = None
+                    self._document = _MapDocument()
                 self._invalidate_smart_cache()
                 self.mark_dirty()
                 self.refresh_all()
@@ -3605,7 +3640,7 @@ class PUDStudio(tk.Tk):
     def push_undo(self):
         if not self.pud:
             return
-        self.undo_stack.append(self.pud.to_bytes())
+        self.undo_stack.append((self._document, self.pud.to_bytes()))
         if len(self.undo_stack) > self.max_undo:
             self.undo_stack.pop(0)
         self.redo_stack.clear()
@@ -3613,30 +3648,37 @@ class PUDStudio(tk.Tk):
     def undo(self):
         if not self.pud or not self.undo_stack:
             return
-        self.redo_stack.append(self.pud.to_bytes())
-        raw = self.undo_stack.pop()
-        self.pud = PUDFile.from_bytes(raw, source_path=self.path)
-        self.dirty = True
-        self.refresh_all()
+        self.redo_stack.append((self._document, self.pud.to_bytes()))
+        self._restore_map_snapshot(self.undo_stack.pop())
         self.status_var.set("Undo")
 
     def redo(self):
         if not self.pud or not self.redo_stack:
             return
-        self.undo_stack.append(self.pud.to_bytes())
-        raw = self.redo_stack.pop()
-        self.pud = PUDFile.from_bytes(raw, source_path=self.path)
-        self.dirty = True
-        self.refresh_all()
+        self.undo_stack.append((self._document, self.pud.to_bytes()))
+        self._restore_map_snapshot(self.redo_stack.pop())
         self.status_var.set("Redo")
 
+    def _restore_map_snapshot(self, snapshot: tuple[_MapDocument, bytes]):
+        previous_era = self.pud.effective_era if self.pud.get_chunk("ERA ") is not None else None
+        self._document, raw = snapshot
+        self.pud = PUDFile.from_bytes(raw, source_path=self._document.path)
+        self.dirty = raw != self._document.clean_bytes
+        self._invalidate_smart_cache()
+        if self.pud.effective_era != previous_era:
+            self.load_assets_for_current_map(show_errors=False)
+        self.refresh_all()
+
     def mark_dirty(self):
-        self.dirty = True
+        clean_bytes = self._document.clean_bytes
+        self.dirty = clean_bytes is None or self.pud.to_bytes() != clean_bytes
         self._update_title()
 
     def _update_title(self):
-        name = self.path.name if self.path else "Untitled.pud"
-        marker = " *" if self.dirty else ""
+        path = self._document.path
+        name = path.name if path else "Untitled.pud"
+        pending_metadata = self._metadata_form_values() != self._metadata_form_baseline
+        marker = " *" if self.dirty or pending_metadata else ""
         self.title(f"{APP_TITLE} — {name}{marker}")
 
     # ------------------------------------------------------------------
@@ -3646,9 +3688,7 @@ class PUDStudio(tk.Tk):
     def refresh_all(self):
         if not self.pud:
             return
-        self.desc_var.set(self.pud.description)
-        self.era_var.set(self._era_combo_text(self.pud.era))
-        self.erax_var.set("None" if self.pud.erax is None else self._era_combo_text(self.pud.erax))
+        self._refresh_metadata_form()
         self.refresh_palette()
         self.refresh_map_render()
         self.refresh_units_tree()
@@ -3730,26 +3770,25 @@ class PUDStudio(tk.Tk):
             self.palette_tree.see(iid)
 
     def _canvas_xscroll(self, first, last):
-        if hasattr(self, "map_hbar"):
-            self.map_hbar.set(first, last)
-        self.after_idle(self._update_minimap_viewport)
-        self._schedule_overlay_redraw()
+        self.map_hbar.set(first, last)
+        self._schedule_viewport_refresh()
 
     def _canvas_yscroll(self, first, last):
-        if hasattr(self, "map_vbar"):
-            self.map_vbar.set(first, last)
-        self.after_idle(self._update_minimap_viewport)
-        self._schedule_overlay_redraw()
+        self.map_vbar.set(first, last)
+        self._schedule_viewport_refresh()
 
-    def _canvas_xview(self, *args):
-        self.canvas.xview(*args)
-        self.after_idle(self._update_minimap_viewport)
-        self._schedule_overlay_redraw()
+    def _schedule_viewport_refresh(self, _event=None):
+        if self._viewport_after_id is None:
+            self._viewport_after_id = self.after_idle(self._refresh_viewport)
 
-    def _canvas_yview(self, *args):
-        self.canvas.yview(*args)
-        self.after_idle(self._update_minimap_viewport)
-        self._schedule_overlay_redraw()
+    def _refresh_viewport(self):
+        self._viewport_after_id = None
+        try:
+            self._draw_viewport_image()
+            self._draw_buildability_overlay()
+        except PUDFormatError as exc:
+            self.status_var.set(f"Map render failed: {exc}")
+        self._update_minimap_viewport()
 
     def _render_exact_minimap(self, include_objects: bool = True):
         """Render a minimap from the same decoded tiles and sprites as the map view."""
@@ -3759,19 +3798,7 @@ class PUDStudio(tk.Tk):
         # Render above final minimap resolution so tile texture and small sprites
         # survive the final downsample. This remains modest even for 256x256 maps.
         tile_px = 8 if max(map_w, map_h) <= 128 else 4
-        current_tile_pixels = int(getattr(self, "tile_pixels", tile_px))
-        current_render = getattr(self, "render_image", None)
-        current_layer = getattr(self, "layer", "Terrain")
-        expected = (map_w * current_tile_pixels, map_h * current_tile_pixels)
-        if (
-            current_render is not None
-            and current_layer == "Terrain"
-            and current_render.size == expected
-        ):
-            base = current_render.copy().convert("RGBA")
-            tile_px = current_tile_pixels
-        else:
-            base = render_layer(self.pud, "Terrain", tile_px, self.atlas).convert("RGBA")
+        base = render_layer(self.pud, "Terrain", tile_px, self.atlas).convert("RGBA")
         if not include_objects:
             return base
 
@@ -3889,7 +3916,7 @@ class PUDStudio(tk.Tk):
         self._update_minimap_viewport()
         return "break"
 
-    def refresh_map_render(self, preserve_view: bool = True):
+    def refresh_map_render(self, view: tuple[float, float] | None = None):
         if self._render_after_id is not None:
             try:
                 self.after_cancel(self._render_after_id)
@@ -3898,32 +3925,56 @@ class PUDStudio(tk.Tk):
             self._render_after_id = None
         if not self.pud:
             return
-        xview = self.canvas.xview()[0] if preserve_view else 0
-        yview = self.canvas.yview()[0] if preserve_view else 0
+        if view is None:
+            view = self.canvas.xview()[0], self.canvas.yview()[0]
         self.layer = self.layer_combo.get() or "Terrain"
         self.grid_enabled = self.grid_var.get()
         self.units_enabled = self.units_var.get()
 
         width, height = self.pud.dimensions
-        try:
-            self.render_image = render_layer(self.pud, self.layer, self.tile_pixels, self.atlas)
-        except Exception as exc:
-            messagebox.showerror("Render failed", str(exc))
-            return
-
-        self.photo = ImageTk.PhotoImage(self.render_image)
         self.canvas.delete("all")
-        self.map_image_item = self.canvas.create_image(0, 0, anchor="nw", image=self.photo, tags=("mapimage",))
+        self._rendered_tile_bounds = None
         self.canvas.configure(scrollregion=(0, 0, width * self.tile_pixels, height * self.tile_pixels))
+        self.canvas.xview_moveto(view[0])
+        self.canvas.yview_moveto(view[1])
+        self._draw_viewport_image()
         self.draw_grid()
-        self.canvas.xview_moveto(xview)
-        self.canvas.yview_moveto(yview)
         self._draw_buildability_overlay()
         self.draw_units()
-        self._draw_selection_overlays()
         self._refresh_minimap()
         self._update_status_context()
-        self.after_idle(self._update_minimap_viewport)
+
+    def _draw_viewport_image(self):
+        if not self.pud:
+            return
+        width, height = self.pud.dimensions
+        pixels = self.tile_pixels
+        left = max(0, int(self.canvas.canvasx(0) // pixels))
+        top = max(0, int(self.canvas.canvasy(0) // pixels))
+        right = min(width, int(self.canvas.canvasx(self.canvas.winfo_width()) // pixels) + 1)
+        bottom = min(height, int(self.canvas.canvasy(self.canvas.winfo_height()) // pixels) + 1)
+        if left >= right or top >= bottom:
+            return
+        if self._rendered_tile_bounds is not None:
+            old_left, old_top, old_right, old_bottom = self._rendered_tile_bounds
+            if old_left <= left and old_top <= top and right <= old_right and bottom <= old_bottom:
+                return
+
+        # Keep a small tile margin so short scrolls reuse the current image.
+        padx = max(1, min(12, (right - left) // 4))
+        pady = max(1, min(12, (bottom - top) // 4))
+        bounds = max(0, left - padx), max(0, top - pady), min(width, right + padx), min(height, bottom + pady)
+        try:
+            image = render_layer(self.pud, self.layer, pixels, self.atlas, tile_bounds=bounds)
+            photo = ImageTk.PhotoImage(image)
+        except Exception as exc:
+            self.status_var.set(f"Map render failed: {exc}")
+            return
+        self.canvas.delete("mapimage")
+        item = self.canvas.create_image(bounds[0] * pixels, bounds[1] * pixels, anchor="nw", image=photo, tags=("mapimage",))
+        self.canvas.tag_lower(item)
+        self.photo = photo
+        self._rendered_tile_bounds = bounds
 
     def draw_grid(self):
         self.canvas.delete("grid")
@@ -3943,6 +3994,7 @@ class PUDStudio(tk.Tk):
         self.canvas.delete("units")
         self.unit_canvas_photos = []
         if not self.units_enabled or not self.pud:
+            self._draw_selection_overlays()
             self._refresh_object_inspector()
             return
         for index, unit in enumerate(self.pud.units):
@@ -4009,7 +4061,7 @@ class PUDStudio(tk.Tk):
             return
         width, height = self.pud.dimensions
         layer = self.layer_combo.get() if hasattr(self, "layer_combo") else self.layer
-        self.status_context_var.set(f"{width}×{height}  •  {int(round(self.zoom * 100))}%  •  {layer}  •  {len(self.pud.units)} objects")
+        self.status_context_var.set(f"{width}×{height}  •  {self.zoom_combo.get()}  •  {layer}  •  {len(self.pud.units)} objects")
 
     @staticmethod
     def _sqm_class(value: int) -> tuple[str, str]:
@@ -4031,21 +4083,6 @@ class PUDStudio(tk.Tk):
         self._draw_selection_overlays()
         if not self.brush_preview_enabled_var.get():
             self._clear_brush_preview()
-
-    def _schedule_overlay_redraw(self, delay: int = 18):
-        if not hasattr(self, "canvas"):
-            return
-        if self._overlay_after_id is not None:
-            try:
-                self.after_cancel(self._overlay_after_id)
-            except Exception:
-                pass
-        self._overlay_after_id = self.after(delay, self._run_overlay_redraw)
-
-    def _run_overlay_redraw(self):
-        self._overlay_after_id = None
-        self._draw_buildability_overlay()
-        self._draw_selection_overlays()
 
     def _draw_buildability_overlay(self):
         if not hasattr(self, "canvas"):
@@ -4071,7 +4108,8 @@ class PUDStudio(tk.Tk):
                     (x + 1) * self.tile_pixels, (y + 1) * self.tile_pixels,
                     fill=color, outline="", stipple="gray50", tags=("buildabilityoverlay",),
                 )
-        self.canvas.tag_raise("buildabilityoverlay", "mapimage")
+        if self.canvas.find_withtag("mapimage"):
+            self.canvas.tag_raise("buildabilityoverlay", "mapimage")
         if self.canvas.find_withtag("grid"):
             self.canvas.tag_raise("grid")
         if self.canvas.find_withtag("units"):
@@ -4244,14 +4282,8 @@ class PUDStudio(tk.Tk):
             self.canvas.delete("objectdragpreview")
             self.canvas.delete("objectmarquee")
             self.canvas.configure(cursor="crosshair" if mode == "Terrain" else "arrow")
-        if hasattr(self, "edit_mode_help_var"):
-            self.edit_mode_help_var.set(
-                "Paint legal terrain bands; objects are locked."
-                if mode == "Terrain"
-                else "Pick from the object palette, click to place, or drag existing objects."
-            )
         self.rectangle_start = None
-        self._gesture_snapshot_taken = False
+        self._finish_brush_stroke()
         if getattr(self, "rectangle_preview", None):
             self.canvas.delete(self.rectangle_preview)
             self.rectangle_preview = None
@@ -4308,11 +4340,13 @@ class PUDStudio(tk.Tk):
         return changed
 
     def _canvas_left_down(self, event):
+        if self._canvas_panning:
+            return "break"
+        self._finish_brush_stroke()
         tile = self._tile_from_event(event)
         if not tile or not self.pud:
             return "break"
 
-        self._gesture_snapshot_taken = False
         mode = self.edit_mode_var.get()
         tool = self.tool_var.get()
 
@@ -4323,7 +4357,9 @@ class PUDStudio(tk.Tk):
                 self._tool_changed()
             self.rectangle_start = tile if tool == "Rectangle" else None
             if tool == "Brush":
-                self._paint_tile(*tile, snapshot=True)
+                self.push_undo()
+                self._brush_stroke_map = self.pud
+                self._extend_brush_stroke(event)
             elif tool == "Fill":
                 self.push_undo()
                 self._apply_fill(*tile)
@@ -4383,16 +4419,18 @@ class PUDStudio(tk.Tk):
         return "break"
 
     def _canvas_left_drag(self, event):
+        mode = self.edit_mode_var.get()
+        tool = self.tool_var.get()
+        if mode == "Terrain" and tool == "Brush":
+            self._extend_brush_stroke(event)
+            return "break"
+
         tile = self._tile_from_event(event)
         if not tile or not self.pud:
             return "break"
-        mode = self.edit_mode_var.get()
-        tool = self.tool_var.get()
 
         if mode == "Terrain":
-            if tool == "Brush":
-                self._paint_tile(*tile, snapshot=not self._gesture_snapshot_taken)
-            elif tool == "Rectangle" and self.rectangle_start:
+            if tool == "Rectangle" and self.rectangle_start:
                 self._show_rectangle_preview(self.rectangle_start, tile)
             return "break"
 
@@ -4456,13 +4494,13 @@ class PUDStudio(tk.Tk):
             self._object_marquee_start = None
             self._object_grid_snapshot = None
             self.rectangle_start = None
-            self._gesture_snapshot_taken = False
             if restored_grid:
                 self.status_var.set("Object edit completed; an attempted terrain/pathing change was blocked and restored.")
             return "break"
 
-        if mode == "Terrain" and tool == "Brush" and self._gesture_snapshot_taken:
-            self._flush_scheduled_render()
+        if mode == "Terrain" and tool == "Brush":
+            self._extend_brush_stroke(event)
+            self._finish_brush_stroke()
 
         if tool == "Rectangle" and self.rectangle_start and tile and self.pud:
             self.push_undo()
@@ -4477,7 +4515,6 @@ class PUDStudio(tk.Tk):
         if self.rectangle_preview:
             self.canvas.delete(self.rectangle_preview)
             self.rectangle_preview = None
-        self._gesture_snapshot_taken = False
         return "break"
 
     def _canvas_right_click(self, event):
@@ -4566,46 +4603,107 @@ class PUDStudio(tk.Tk):
             if issue:
                 self.status_var.set(issue)
 
-    def _canvas_mousewheel(self, event):
-        direction = -1 if event.num == 4 or event.delta > 0 else 1
+    def _canvas_pan_start(self, event):
+        if event.state & 0x0100:  # Button 1 is already editing the map.
+            return "break"
+        self.canvas.scan_mark(event.x, event.y)
+        self.canvas.configure(cursor="fleur")
+        self._canvas_panning = True
+        self._clear_brush_preview()
+        self.canvas.delete("placementpreview")
+        return "break"
+
+    def _canvas_pan_drag(self, event):
+        if self._canvas_panning:
+            self.canvas.scan_dragto(event.x, event.y, gain=1)
+        return "break"
+
+    def _canvas_pan_end(self, event):
+        if self._canvas_panning:
+            self._canvas_pan_drag(event)
+            self._canvas_panning = False
+            self.canvas.configure(cursor="crosshair" if self.edit_mode_var.get() == "Terrain" else "arrow")
+            self._canvas_motion(event)
+        return "break"
+
+    def _canvas_mousewheel(self, event, direction=None):
+        if self._canvas_panning or event.state & 0x0100:
+            return "break"
+        if direction is None:
+            if not event.delta:
+                return "break"
+            direction = -1 if event.delta > 0 else 1
         # Ctrl+wheel is editor zoom; Shift+wheel pans horizontally. Plain wheel
         # remains vertical navigation, matching normal desktop map editors.
-        if getattr(event, "state", 0) & 0x0004 and hasattr(self, "zoom_combo"):
-            levels = ("12.5%", "25%", "50%", "100%", "200%", "400%")
-            current = self.zoom_combo.get()
-            try:
-                index = levels.index(current)
-            except ValueError:
-                index = 1
-            index = max(0, min(len(levels) - 1, index - direction))
-            if levels[index] != current:
-                self.zoom_combo.set(levels[index])
-                self._zoom_changed()
+        if event.state & 0x0004:
+            levels = ZOOM_TILE_PIXELS if direction < 0 else reversed(ZOOM_TILE_PIXELS)
+            for pixels in levels:
+                if (pixels - self.tile_pixels) * direction < 0:
+                    self._set_zoom(pixels, anchor=(event.x, event.y))
+                    self._canvas_motion(event)
+                    break
             return "break"
-        if getattr(event, "state", 0) & 0x0001:
+        if event.state & 0x0001:
             self.canvas.xview_scroll(direction * 3, "units")
             return "break"
         self.canvas.yview_scroll(direction * 3, "units")
         return "break"
 
-    def _paint_tile(self, x: int, y: int, snapshot: bool):
-        if not self.pud:
+    def _extend_brush_stroke(self, event):
+        if self.pud is None or self.pud is not self._brush_stroke_map:
             return
-        if snapshot and not self._gesture_snapshot_taken:
-            self.push_undo()
-            self._gesture_snapshot_taken = True
+
+        canvas = self.canvas
+        tile_pixels = self.tile_pixels
+        width, height = self.pud.dimensions
+        canvas_width, canvas_height = canvas.winfo_width(), canvas.winfo_height()
+        target_x = int(canvas.canvasx(event.x) // tile_pixels)
+        target_y = int(canvas.canvasy(event.y) // tile_pixels)
+        target = (target_x, target_y)
+        target_in_view = (
+            0 <= event.x < canvas_width and 0 <= event.y < canvas_height
+            and 0 <= target_x < width and 0 <= target_y < height
+        )
+        start = self._brush_stroke_tile
+        self._brush_stroke_tile = target if target_in_view else None
+        if start == target:
+            return
+
+        left = max(0, int(canvas.canvasx(0) // tile_pixels))
+        top = max(0, int(canvas.canvasy(0) // tile_pixels))
+        right = min(width, int(canvas.canvasx(canvas_width - 1) // tile_pixels) + 1)
+        bottom = min(height, int(canvas.canvasy(canvas_height - 1) // tile_pixels) + 1)
+        if start is not None and left <= start[0] < right and top <= start[1] < bottom:
+            centers = line_cells(start, target)
+            next(centers)  # The previous mouse event already painted this center.
+        elif target_in_view:
+            centers = iter((target,))
+        else:
+            return
 
         radius = max(0, (self._brush_size() - 1) // 2)
-        cells = []
-        width, height = self.pud.dimensions
-        for yy in range(max(0, y-radius), min(height, y+radius+1)):
-            for xx in range(max(0, x-radius), min(width, x+radius+1)):
-                cells.append((xx, yy))
+        cells = set()
+        for x, y in centers:
+            if not (left <= x < right and top <= y < bottom):
+                break
+            cells.update(
+                (xx, yy)
+                for yy in range(max(0, y - radius), min(height, y + radius + 1))
+                for xx in range(max(0, x - radius), min(width, x + radius + 1))
+            )
+        if not cells:
+            return
 
-        self._apply_cells(cells)
+        self._apply_cells(list(cells))
         self.mark_dirty()
         self._draw_buildability_overlay()
         self._schedule_map_render()
+
+    def _finish_brush_stroke(self):
+        if self._brush_stroke_map is not None and self._brush_stroke_map is self.pud:
+            self._flush_scheduled_render()
+        self._brush_stroke_map = None
+        self._brush_stroke_tile = None
 
     def _pick_tile(self, x: int, y: int):
         if not self.pud:
@@ -4723,11 +4821,42 @@ class PUDStudio(tk.Tk):
         self._update_status_context()
 
     def _zoom_changed(self, _event=None):
-        text = self.zoom_combo.get().rstrip("%")
-        self.zoom = float(text) / 100.0
-        self.tile_pixels = max(2, int(round(32 * self.zoom)))
-        self.refresh_map_render()
-        self._update_status_context()
+        pixels = round(float(self.zoom_combo.get().rstrip("%")) / 3.125)
+        self._set_zoom(pixels, anchor=(self.canvas.winfo_width() // 2, self.canvas.winfo_height() // 2))
+
+    def _set_zoom(self, pixels: int, *, anchor: tuple[int, int] | None = None):
+        if not self.pud or (pixels == self.tile_pixels and anchor is not None):
+            return
+        view = (0.0, 0.0)
+        if anchor is not None:
+            x, y = anchor
+            width, height = self.pud.dimensions
+            tx = self.canvas.canvasx(x) / self.tile_pixels
+            ty = self.canvas.canvasy(y) / self.tile_pixels
+            inset = int(self.canvas.cget("highlightthickness")) + int(self.canvas.cget("borderwidth"))
+            if not 0 <= tx < width:
+                tx = width / 2
+            if not 0 <= ty < height:
+                ty = height / 2
+            view = (
+                (tx * pixels - (x - inset)) / (width * pixels),
+                (ty * pixels - (y - inset)) / (height * pixels),
+            )
+        self.tile_pixels = pixels
+        self.zoom_combo.set(f"{pixels * 3.125:g}%")
+        self.refresh_map_render(view=view)
+
+    def _fit_map(self):
+        if not self.pud:
+            return
+        width, height = self.pud.dimensions
+        inset = int(self.canvas.cget("highlightthickness")) + int(self.canvas.cget("borderwidth"))
+        pixels = min(
+            ZOOM_TILE_PIXELS[-1],
+            (self.canvas.winfo_width() - 2 * inset) // width,
+            (self.canvas.winfo_height() - 2 * inset) // height,
+        )
+        self._set_zoom(max(1, pixels))
 
     def _toggle_grid(self):
         self.grid_enabled = self.grid_var.get()
@@ -4738,33 +4867,77 @@ class PUDStudio(tk.Tk):
         self.units_enabled = self.units_var.get()
         self.draw_units()
 
-    def apply_metadata(self, silent: bool = False):
+    def _metadata_form_values(self) -> tuple[str, str, str]:
+        return self.desc_var.get(), self.era_var.get(), self.erax_var.get()
+
+    def _refresh_metadata_form(self, *, discard_draft: bool = False):
+        self._metadata_form_document.metadata_draft = tuple(
+            current if not discard_draft and current != baseline else None
+            for current, baseline in zip(self._metadata_form_values(), self._metadata_form_baseline)
+        )
+        self._metadata_form_document = self._document
+        era = "" if self.pud.get_chunk("ERA ") is None else self._era_combo_text(self.pud.era)
+        erax = "None" if self.pud.erax is None else self._era_combo_text(self.pud.erax)
+        self._metadata_form_baseline = (self.pud.description, era, erax)
+        for variable, baseline, draft in zip(
+            (self.desc_var, self.era_var, self.erax_var), self._metadata_form_baseline, self._document.metadata_draft,
+        ):
+            variable.set(baseline if draft is None else draft)
+
+    def _map_with_metadata_edits(self) -> PUDFile:
+        values = self._metadata_form_values()
+        if values == self._metadata_form_baseline:
+            return self.pud
+
+        description, era_text, erax_text = values
+        old_desc, old_era_text, old_erax_text = self._metadata_form_baseline
+        candidate = self.pud.clone()
+        # An unchanged field can contain raw chunk data the form cannot represent.
+        if description != old_desc and description != candidate.description:
+            candidate.description = description
+        if era_text != old_era_text:
+            era = self._combo_int(era_text)
+            if era not in ERA_NAMES:
+                raise ValueError("Choose a valid ERA.")
+            if candidate.get_chunk("ERA ") is None or era != candidate.era:
+                candidate.era = era
+        if erax_text != old_erax_text:
+            erax = self._combo_int(erax_text)
+            if erax_text.strip() not in ("", "None") and erax not in ERA_NAMES:
+                raise ValueError("Choose a valid ERAX override.")
+            if erax != candidate.erax:
+                candidate.erax = erax
+        return candidate
+
+    def _accept_metadata_edits(self, candidate: PUDFile):
+        if candidate is self.pud:
+            return
+        if candidate.to_bytes() == self.pud.to_bytes():
+            self._refresh_metadata_form(discard_draft=True)
+            return
+        old_effective = self.pud.effective_era if self.pud.get_chunk("ERA ") is not None else None
+        self.push_undo()
+        self.pud = candidate
+        self._refresh_metadata_form(discard_draft=True)
+        self._invalidate_smart_cache()
+        self.mark_dirty()
+        if self.pud.get_chunk("ERA ") is not None and self.pud.effective_era != old_effective:
+            self.load_assets_for_current_map(show_errors=False)
+        self.refresh_chunks_tree()
+        self.refresh_map_stats()
+        self.refresh_palette()
+        self.refresh_map_render()
+
+    def apply_metadata(self):
         if not self.pud:
             return
-        era = self._combo_int(self.era_var.get(), None)
-        erax_text = self.erax_var.get().strip()
-        erax = None if erax_text in ("", "None") else self._combo_int(erax_text, None)
-        if era is None or era not in ERA_NAMES or (erax is not None and erax not in ERA_NAMES):
-            if not silent:
-                messagebox.showerror("Invalid metadata", "Choose a valid ERA and optional ERAX override.")
+        try:
+            candidate = self._map_with_metadata_edits()
+        except ValueError as exc:
+            messagebox.showerror("Invalid metadata", str(exc))
             return
-
-        old_effective = self.pud.effective_era
-        if not silent:
-            self.push_undo()
-        self.pud.description = self.desc_var.get()
-        self.pud.era = era
-        self.pud.erax = erax
-        self._invalidate_smart_cache()
-        if not silent:
-            self.mark_dirty()
-            if self.pud.effective_era != old_effective:
-                self.load_assets_for_current_map(show_errors=False)
-            self.refresh_chunks_tree()
-            self.refresh_map_stats()
-            self.refresh_palette()
-            self.refresh_map_render()
-            self.status_var.set("Metadata applied.")
+        self._accept_metadata_edits(candidate)
+        self.status_var.set("Metadata applied.")
 
     def refresh_units_tree(self):
         self.units_tree.delete(*self.units_tree.get_children())
@@ -5717,6 +5890,7 @@ class PUDStudio(tk.Tk):
 
     def refresh_all_dependent_views(self):
         try:
+            self._refresh_metadata_form()
             self.refresh_map_render()
             self.refresh_palette()
             self.refresh_object_palette()
@@ -5733,34 +5907,65 @@ class PUDStudio(tk.Tk):
     # Validation and analysis
     # ------------------------------------------------------------------
 
+    def run_validation(self, _event=None):
+        if not self.pud:
+            return
+        self.refresh_validation()
+        self.notebook.select(self.advanced_tab)
+        self.advanced_notebook.select(self.validation_tab)
+        self.validation_text.yview_moveto(0)
+        self.status_var.set(f"Validation complete. {self.validation_summary_var.get()}.")
+
     def refresh_validation(self):
         if not self.pud:
             return
-        issues = self.pud.validate()
-        summary = self.pud.analysis_summary(self.unit_names)
-        lines = [
-            f"PUD Studio structural report",
-            f"SHA-256: {summary['sha256']}",
-            f"Description: {summary['description']}",
-            f"Dimensions: {summary['dimensions'][0]}x{summary['dimensions'][1]}",
-            f"ERA / ERAX: {summary['era']} / {summary['erax']}",
-            f"Chunks: {summary['chunk_count']}",
-            f"Units: {summary['unit_count']}",
-            f"Unique tile IDs: {summary['unique_tile_ids']}",
-            "",
-            "Validation:",
-        ]
-        lines.extend(str(issue) for issue in issues)
-        lines.append("")
-        lines.append("Chunk order:")
-        for row in summary["chunks"]:
+        try:
+            summary = self.pud.analysis_summary(self.unit_names)
+        except PUDFormatError:
+            # Raw chunk edits can make the metadata unreadable while the validator
+            # can still identify the missing or malformed chunks.
+            issues = self.pud.validate()
+            details = ["Map metadata is unavailable."]
+            chunks = self.pud.chunk_table()
+            unit_counts = {}
+        else:
+            issues = [ValidationIssue(**issue) for issue in summary["validation"]]
+            width, height = summary["dimensions"]
+            details = [
+                f"SHA-256: {summary['sha256']}",
+                f"Description: {summary['description']}",
+                f"Dimensions: {width}x{height}",
+                f"ERA / ERAX: {summary['era']} / {summary['erax']}",
+                f"Chunks: {summary['chunk_count']}",
+                f"Units: {summary['unit_count']}",
+                f"Unique tile IDs: {summary['unique_tile_ids']}",
+            ]
+            chunks = summary["chunks"]
+            unit_counts = summary["unit_counts"]
+
+        messages = {"error": [], "warning": [], "info": []}
+        for issue in issues:
+            messages[issue.severity].append(f"{issue}\n")
+        errors, warnings = len(messages["error"]), len(messages["warning"])
+        error_label = "error" if errors == 1 else "errors"
+        warning_label = "warning" if warnings == 1 else "warnings"
+        self.validation_summary_var.set(f"{errors} {error_label}, {warnings} {warning_label}")
+
+        lines = ["", *details, "", "Chunk order:"]
+        for row in chunks:
             lines.append(f"  {row['index']:02d}  {row['tag']!r}  offset 0x{row['offset']:08X}  size {row['size']}")
-        lines.append("")
-        lines.append("Unit counts:")
-        for name, count in summary["unit_counts"].items():
+        lines.extend(("", "Unit counts:"))
+        for name, count in unit_counts.items():
             lines.append(f"  {count:4d}  {name}")
-        self.validation_text.delete("1.0", "end")
-        self.validation_text.insert("1.0", "\n".join(lines))
+
+        report = self.validation_text
+        report.configure(state="normal")
+        report.delete("1.0", "end")
+        report.insert("end", f"PUD Studio structural report\n{self.validation_summary_var.get()}\n\nValidation:\n")
+        for severity, section in messages.items():
+            report.insert("end", "".join(section), (severity,))
+        report.insert("end", "\n".join(lines))
+        report.configure(state="disabled")
 
     def copy_validation(self):
         text = self.validation_text.get("1.0", "end-1c")
@@ -6087,12 +6292,7 @@ class PUDStudio(tk.Tk):
 
             fill_material = self.material_key_by_label.get(material_var.get(), "light_ground")
             fill_tile = self._default_solid_tile(fill_material, self.pud.effective_era)
-            if self.atlas:
-                fill_tile = self.atlas.choose_solid(fill_material, 0, 0, randomize=False)
-                sqm_fill, regm_fill = self.atlas.movement_values((fill_material,) * 4)
-            else:
-                water = fill_material in {"light_water", "dark_water", "light_coast", "dark_coast"}
-                sqm_fill, regm_fill = (0, 0) if water else (1, 0x4000)
+            sqm_fill, regm_fill = GameTileset.movement_values_for_tile(fill_tile)
 
             terrain, dx, dy = resize_grid_anchored(self.pud.terrain, old_w, old_h, new_w, new_h, fill=fill_tile, anchor=anchor_var.get())
             sqm, _, _ = resize_grid_anchored(self.pud.grid_words("SQM ", default=1), old_w, old_h, new_w, new_h, fill=sqm_fill, anchor=anchor_var.get())
@@ -6312,7 +6512,7 @@ class PUDStudio(tk.Tk):
 
             self.push_undo()
             self.pud = result
-            self.path = None
+            self._document = _MapDocument()
             self.selected_unit_indices.clear()
             self.selected_unit_index = None
             self._invalidate_smart_cache()
@@ -6587,7 +6787,7 @@ class PUDStudio(tk.Tk):
 
             self.push_undo()
             self.pud = result
-            self.path = None
+            self._document = _MapDocument()
             self.selected_unit_indices.clear()
             self.selected_unit_index = None
             self._invalidate_smart_cache()
