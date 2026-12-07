@@ -2,10 +2,12 @@ import tkinter as tk
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from tkinter import ttk
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from pudstudio.game_assets import GameAssetError, GameAssetManager, MATERIAL_LABELS
+from pudstudio.pud_core import UnitRecord
 from pudstudio.pud_studio import PUDStudio
 
 
@@ -182,3 +184,103 @@ class MapEditorTests(unittest.TestCase):
             self.assertTrue(editor.dirty)
             editor.redo()
             self.assertFalse(editor.dirty)
+
+    def test_placement_enforces_stock_coordinate_grids_on_both_axes(self):
+        editor = self.editor
+        self.addCleanup(editor.check_terrain_var.set, editor.check_terrain_var.get())
+        editor.check_terrain_var.set(False)
+        flyers = (0x23, 0x28, 0x29, 0x2A, 0x2B, 0x2D, 0x38)
+        ships = (*range(0x1A, 0x22), 0x26, 0x27)
+        for type_id in (*flyers, *ships):
+            with self.subTest(type_id=f"0x{type_id:02X}"):
+                self.assertIsNone(editor._placement_issue(UnitRecord(4, 6, type_id, 0, 0)))
+                for x, y in ((5, 6), (4, 7)):
+                    self.assertRegex(editor._placement_issue(UnitRecord(x, y, type_id, 0, 0)) or "", r"\beven\b")
+
+        self.assertIsNone(editor._placement_issue(UnitRecord(5, 7, 0x5D, 15, 10)))
+        for x, y in ((4, 7), (5, 6)):
+            self.assertRegex(editor._placement_issue(UnitRecord(x, y, 0x5D, 15, 10)) or "", r"\bodd\b")
+        for type_id in (0x00, 0x56, 0x57):
+            self.assertIsNone(editor._placement_issue(UnitRecord(4, 7, type_id, 0, 0)))
+
+    def test_hall_and_mine_require_three_clear_tiles_in_both_directions(self):
+        editor = self.editor
+        mine = UnitRecord(8, 8, 0x5C, 15, 20)
+        editor.pud.units = [mine]
+        for type_id in (0x4A, 0x4B, 0x58, 0x59, 0x5A, 0x5B):
+            with self.subTest(type_id=f"0x{type_id:02X}"):
+                self.assertIsNone(editor._placement_issue(UnitRecord(14, 12, type_id, 0, 0)))
+                self.assertIsNone(editor._placement_issue(UnitRecord(7, 1, type_id, 0, 0)))
+                issue = editor._placement_issue(UnitRecord(13, 8, type_id, 0, 0))
+                self.assertRegex(issue or "", r"3 (?:clear )?tiles")
+
+        editor.pud.units = [UnitRecord(2, 3, 0x4A, 0, 0)]
+        self.assertRegex(editor._placement_issue(UnitRecord(8, 3, 0x5C, 15, 20)) or "", r"3 (?:clear )?tiles")
+        self.assertIsNone(editor._placement_issue(UnitRecord(9, 3, 0x5C, 15, 20)))
+
+    def test_group_placement_checks_candidates_instead_of_old_positions(self):
+        editor = self.editor
+        editor.pud.units = [
+            UnitRecord(2, 2, 0x4A, 0, 0),
+            UnitRecord(9, 2, 0x5C, 15, 20),
+            UnitRecord(14, 8, 0x23, 0, 0),
+        ]
+        candidates = {0: UnitRecord(7, 2, 0x4A, 0, 0), 1: UnitRecord(14, 2, 0x5C, 15, 20)}
+        self.assertIsNone(editor._group_placement_issue(candidates))
+        candidates[1] = UnitRecord(13, 2, 0x5C, 15, 20)
+        self.assertRegex(editor._group_placement_issue(candidates) or "", r"3 (?:clear )?tiles")
+        self.assertRegex(editor._group_placement_issue({0: UnitRecord(3, 2, 0x4A, 0, 0)}) or "", r"3 (?:clear )?tiles")
+        self.assertRegex(editor._group_placement_issue({2: UnitRecord(15, 8, 0x23, 0, 0)}) or "", r"\beven\b")
+
+    def test_audit_and_auto_repair_find_invalid_placements_in_existing_maps(self):
+        editor = self.editor
+        editor.new_map(32, 24, 0x50, prompt=False)
+        land_count = water_count = 32 * 12
+        editor.pud.terrain = [0x50] * land_count + [0x20] * water_count
+        editor.pud.set_grid_words("SQM ", [1] * land_count + [0x0040] * water_count)
+        editor.pud.set_grid_words("REGM", [0x4000] * land_count + [0] * water_count)
+        units = [
+            UnitRecord(2, 2, 0x4A, 0, 0),
+            UnitRecord(8, 2, 0x5C, 15, 20),
+            UnitRecord(17, 2, 0x23, 0, 0),
+            UnitRecord(14, 15, 0x1A, 0, 0),
+            UnitRecord(20, 16, 0x5D, 15, 10),
+            UnitRecord(24, 17, 0x56, 0, 10),
+        ]
+        editor.pud.units = units
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "placement.pud"
+            editor.pud.save(path)
+            editor.open_path(path)
+            before = editor.pud.to_bytes()
+            self.assertEqual(editor.pud.units, units)
+
+            audit = editor._build_map_audit_text()
+            self.assertIn("Objects with a detected issue: 5", audit)
+            self.assertRegex(audit, r"#0 0x4A at \(2,2\): .*3 (?:clear )?tiles")
+            self.assertRegex(audit, r"#1 0x5C at \(8,2\): .*3 (?:clear )?tiles")
+            self.assertRegex(audit, r"#2 0x23 at \(17,2\): .*\beven\b")
+            self.assertRegex(audit, r"#3 0x1A at \(14,15\): .*\beven\b")
+            self.assertRegex(audit, r"#4 0x5D at \(20,16\): .*\bodd\b")
+            self.assertEqual(editor.pud.to_bytes(), before)
+
+            def repair_dialog(dialog):
+                try:
+                    frame, = dialog.winfo_children()
+                    repair, = [
+                        widget for row in frame.winfo_children() for widget in row.winfo_children()
+                        if isinstance(widget, ttk.Button) and widget.cget("text") == "Repair"
+                    ]
+                    repair.invoke()
+                finally:
+                    dialog.destroy()
+
+            with patch.object(tk.Toplevel, "wait_window", repair_dialog):
+                editor.auto_repair_objects_dialog()
+
+            self.assertIn("Objects with a detected issue: 0", editor._build_map_audit_text())
+            self.assertEqual(editor.pud.units[-1], units[-1])
+            self.assertEqual(editor.pud.terrain, [0x50] * land_count + [0x20] * water_count)
+            self.assertEqual(len(editor.undo_stack), 1)
+            editor.undo()
+            self.assertEqual(editor.pud.to_bytes(), before)

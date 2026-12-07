@@ -7,7 +7,14 @@ from typing import Callable, Iterable, Optional
 
 from .pud_core import MAX_MAP_DIMENSION, MIN_MAP_DIMENSION, UnitRecord
 from .game_assets import MASK_TO_SHAPE, PAIR_TO_TRANSITION, TRANSITION_PAIRS
-from .map_tools import line_cells
+from .map_tools import (
+    GOLD_MINE_TYPE,
+    OIL_PATCH_TYPE,
+    TOWN_HALL_TYPES,
+    hall_mine_clearance_issue,
+    line_cells,
+    tile_alignment_issue,
+)
 from .terrain_autotile import (
     invalid_lattice_tiles,
     lattice_from_material_grid,
@@ -144,6 +151,8 @@ class ProceduralMapGenerator:
         self.footprint_for = footprint_for or (lambda _type_id: (1, 1))
         self.grid = [options.base_material] * (self.width * self.height)
         self.occupancy = [False] * (self.width * self.height)
+        self._placed_halls: list[tuple[int, int, int]] = []
+        self._placed_gold_mines: list[tuple[int, int, int]] = []
         # Cells reserved for walking access around starting halls and between each
         # hall and its nearby gold mine. Generated buildings, units, critters, and
         # neutral decorations are forbidden from occupying these cells.
@@ -837,7 +846,11 @@ class ProceduralMapGenerator:
         type_id = plan[0]
         fw, fh = self.footprint_for(type_id)
         x, y = start[0] - max(1, fw) // 2, start[1] - max(1, fh) // 2
-        if not self._can_place(x, y, type_id) and self.options.fairness_mode != "Wild":
+        if (
+            not self._can_place(x, y, type_id)
+            and self.options.fairness_mode != "Wild"
+            and self._meets_placement_rules(x, y, type_id)
+        ):
             self._draw_disk(
                 start[0], start[1],
                 max(self._effective_clear_radius(), max(fw, fh) + 4),
@@ -1005,6 +1018,17 @@ class ProceduralMapGenerator:
                         if self._inside(nx, ny) and not self.occupancy[self._index(nx, ny)]:
                             self.protected_access.add(self._index(nx, ny))
 
+    def _meets_placement_rules(self, x: int, y: int, type_id: int) -> bool:
+        if tile_alignment_issue(type_id, x, y):
+            return False
+        if type_id in TOWN_HALL_TYPES:
+            neighbors = self._placed_gold_mines
+        elif type_id == GOLD_MINE_TYPE:
+            neighbors = self._placed_halls
+        else:
+            return True
+        return all(hall_mine_clearance_issue(type_id, x, y, *other) is None for other in neighbors)
+
     def _can_place(
         self,
         x: int,
@@ -1016,6 +1040,8 @@ class ProceduralMapGenerator:
         fw, fh = self.footprint_for(type_id)
         fw, fh = max(1, fw), max(1, fh)
         if x < 0 or y < 0 or x + fw > self.width or y + fh > self.height:
+            return False
+        if not self._meets_placement_rules(x, y, type_id):
             return False
         for yy in range(y, y + fh):
             for xx in range(x, x + fw):
@@ -1033,6 +1059,10 @@ class ProceduralMapGenerator:
         return True
 
     def _occupy(self, x: int, y: int, type_id: int) -> None:
+        if type_id in TOWN_HALL_TYPES:
+            self._placed_halls.append((type_id, x, y))
+        elif type_id == GOLD_MINE_TYPE:
+            self._placed_gold_mines.append((type_id, x, y))
         fw, fh = self.footprint_for(type_id)
         for yy in range(max(0, y), min(self.height, y + max(1, fh))):
             for xx in range(max(0, x), min(self.width, x + max(1, fw))):
@@ -1135,20 +1165,24 @@ class ProceduralMapGenerator:
             mine_data = self._varied_resource_data(self.options.gold_per_mine)
             angle = self._player_mine_angle(start, player, mine_index, count)
             mine = self._place_near_angle(
-                start, 0x5C, 15, mine_data, target_radius, angle,
+                start, GOLD_MINE_TYPE, 15, mine_data, target_radius, angle,
                 radius_slack=4 if self.options.fairness_mode == "Competitive" else 6,
             )
             if mine is None and self.options.fairness_mode != "Wild":
                 # Create a legal land pocket, then retry the same fair ring slot.
-                fw, fh = self.footprint_for(0x5C)
+                fw, fh = self.footprint_for(GOLD_MINE_TYPE)
                 px = round(start[0] + math.cos(angle) * target_radius - fw / 2)
                 py = round(start[1] + math.sin(angle) * target_radius - fh / 2)
-                if 2 <= px < self.width - fw - 2 and 2 <= py < self.height - fh - 2:
+                if (
+                    2 <= px < self.width - fw - 2
+                    and 2 <= py < self.height - fh - 2
+                    and self._meets_placement_rules(px, py, GOLD_MINE_TYPE)
+                ):
                     self._draw_disk(px + fw // 2, py + fh // 2, max(5, max(fw, fh) + 2), self.options.base_material)
                     self._normalize_feature_edges()
-                    mine = self._place_near_angle(start, 0x5C, 15, mine_data, target_radius, angle, radius_slack=6)
+                    mine = self._place_near_angle(start, GOLD_MINE_TYPE, 15, mine_data, target_radius, angle, radius_slack=6)
             if mine is None and self.options.fairness_mode != "Wild":
-                mine = self._force_land_place_near(start, 0x5C, 15, mine_data, target_radius - 2, target_radius + 12)
+                mine = self._force_land_place_near(start, GOLD_MINE_TYPE, 15, mine_data, target_radius - 2, target_radius + 12)
             if mine is not None:
                 units.append(mine)
                 player_mines[player].append(mine)
@@ -1508,7 +1542,7 @@ class ProceduralMapGenerator:
         scores candidates by distance from the component's own shore, then spreads
         additional patches through the deep basin.
         """
-        fw, fh = self.footprint_for(0x5D)
+        fw, fh = self.footprint_for(OIL_PATCH_TYPE)
         depths = self._water_component_depths(component)
         mode = (self.options.oil_placement_mode or "Deep water preferred").strip().lower()
         requested_depth = max(0, int(self.options.oil_min_shore_distance))
@@ -1527,7 +1561,7 @@ class ProceduralMapGenerator:
             x, y = idx % self.width, idx // self.width
             px = x - fw // 2
             py = y - fh // 2
-            if not self._can_place(px, py, 0x5D, require_water=True):
+            if not self._can_place(px, py, OIL_PATCH_TYPE, require_water=True):
                 continue
             depth = depths[idx]
             nearest = min(
@@ -1564,9 +1598,9 @@ class ProceduralMapGenerator:
             return None
         pool.sort(reverse=True)
         _score, depth, x, y = pool[0]
-        self._occupy(x, y, 0x5D)
+        self._occupy(x, y, OIL_PATCH_TYPE)
         self._oil_depths.append(int(depth))
-        return UnitRecord(x, y, 0x5D, owner, data)
+        return UnitRecord(x, y, OIL_PATCH_TYPE, owner, data)
 
     def _place_oil_patches(self, units: list[UnitRecord]) -> tuple[int, int]:
         components = [
@@ -1607,7 +1641,7 @@ class ProceduralMapGenerator:
         # Balanced/Competitive mode creates a small valid body rather than silently
         # dropping the resource request.
         if target_total and not placed and self.options.fairness_mode != "Wild":
-            patch = self._force_water_place(0x5D, 15, self._varied_resource_data(self.options.oil_per_patch))
+            patch = self._force_oil_patch(15, self._varied_resource_data(self.options.oil_per_patch))
             if patch is not None:
                 placed.append(patch)
                 units.append(patch)
@@ -1637,6 +1671,8 @@ class ProceduralMapGenerator:
                 y = round(center[1] + math.sin(angle) * radius - fh / 2)
                 if x < 2 or y < 2 or x + fw + 2 >= self.width or y + fh + 2 >= self.height:
                     continue
+                if not self._meets_placement_rules(x, y, type_id):
+                    continue
                 if any(
                     self.occupancy[self._index(xx, yy)]
                     for yy in range(y, y + max(1, fh))
@@ -1651,11 +1687,16 @@ class ProceduralMapGenerator:
                     return UnitRecord(x, y, type_id, owner, data)
         return None
 
-    def _force_water_place(self, type_id: int, owner: int, data: int) -> Optional[UnitRecord]:
-        fw, fh = self.footprint_for(type_id)
+    def _force_oil_patch(self, owner: int, data: int) -> Optional[UnitRecord]:
+        fw, fh = self.footprint_for(OIL_PATCH_TYPE)
+        # Prefer room for shoreline on both sides. Narrow maps can use any
+        # odd anchor whose footprint fits.
+        xs = range(5, self.width - fw - 4, 2) or range(1, self.width - fw + 1, 2)
+        ys = range(5, self.height - fh - 4, 2) or range(1, self.height - fh + 1, 2)
+        if not xs or not ys:
+            return None
         for _ in range(300):
-            x = self.rng.randint(4, max(4, self.width - fw - 5))
-            y = self.rng.randint(4, max(4, self.height - fh - 5))
+            x, y = self.rng.choice(xs), self.rng.choice(ys)
             if any(
                 self.occupancy[self._index(xx, yy)]
                 for yy in range(y, y + max(1, fh))
@@ -1664,9 +1705,9 @@ class ProceduralMapGenerator:
                 continue
             self._draw_disk(x + fw // 2, y + fh // 2, max(5, max(fw, fh) + 3), "dark_water")
             self._normalize_feature_edges()
-            if self._can_place(x, y, type_id, require_water=True):
-                self._occupy(x, y, type_id)
-                return UnitRecord(x, y, type_id, owner, data)
+            if self._can_place(x, y, OIL_PATCH_TYPE, require_water=True):
+                self._occupy(x, y, OIL_PATCH_TYPE)
+                return UnitRecord(x, y, OIL_PATCH_TYPE, owner, data)
         return None
 
     def _asymmetry_percent(self) -> float:
@@ -2101,7 +2142,7 @@ class ProceduralMapGenerator:
             self._place_starting_combat_units(worker_center, race, player, units)
 
         for _ in range(max(0, self.options.neutral_mines)):
-            mine = self._place_random(0x5C, 15, self._varied_resource_data(self.options.gold_per_mine))
+            mine = self._place_random(GOLD_MINE_TYPE, 15, self._varied_resource_data(self.options.gold_per_mine))
             if mine:
                 units.append(mine)
         water_body_count, water_bodies_with_oil = self._place_oil_patches(units)

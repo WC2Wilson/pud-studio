@@ -26,6 +26,43 @@ FALLBACK_MATERIAL_BY_GROUP = {
 GOLD_TYPES = {0x56, 0x5C}
 OIL_TYPES = {0x57, 0x5D}
 START_TYPES = {0x5E, 0x5F}
+TOWN_HALL_TYPES = frozenset({0x4A, 0x4B, 0x58, 0x59, 0x5A, 0x5B})
+GOLD_MINE_TYPE = 0x5C
+OIL_PATCH_TYPE = 0x5D
+_EVEN_GRID_TYPES = frozenset(range(0x1A, 0x22)) | {
+    0x26, 0x27,  # Other ships
+    0x23, 0x28, 0x29, 0x2A, 0x2B, 0x2D, 0x38,  # Flyers
+}
+
+
+def tile_alignment_issue(type_id: int, x: int, y: int) -> str | None:
+    """Check the top-left coordinates against the stock object's placement grid."""
+    if type_id in _EVEN_GRID_TYPES and (x % 2 or y % 2):
+        return "Flying units and ships must start on even columns and rows."
+    if type_id == OIL_PATCH_TYPE and not (x % 2 and y % 2):
+        return "Oil patches must start on odd columns and rows."
+    return None
+
+
+def hall_mine_clearance_issue(
+    type_id: int, x: int, y: int, other_type_id: int, other_x: int, other_y: int,
+) -> str | None:
+    """Check separation in either placement direction using the stock footprints."""
+    if type_id in TOWN_HALL_TYPES and other_type_id == GOLD_MINE_TYPE:
+        hall_x, hall_y, mine_x, mine_y = x, y, other_x, other_y
+        neighbor = "gold mine"
+    elif type_id == GOLD_MINE_TYPE and other_type_id in TOWN_HALL_TYPES:
+        hall_x, hall_y, mine_x, mine_y = other_x, other_y, x, y
+        neighbor = "Town Hall-class building"
+    else:
+        return None
+    gap = max(
+        mine_x - (hall_x + 4), hall_x - (mine_x + 3),
+        mine_y - (hall_y + 4), hall_y - (mine_y + 3),
+    )
+    if gap < 3:
+        return f"Needs 3 tiles of clearance from the {neighbor} at ({other_x}, {other_y})."
+    return None
 
 
 def dominant_tile_material(atlas, tile_id: int) -> str:

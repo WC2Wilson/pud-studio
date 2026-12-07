@@ -66,6 +66,8 @@ from .generator_randomize import (
 from .map_tools import (
     connected_region_sizes,
     fairness_spread,
+    GOLD_MINE_TYPE,
+    hall_mine_clearance_issue,
     line_cells,
     material_grid,
     matching_unit_indices,
@@ -82,6 +84,8 @@ from .map_tools import (
     repair_dark_grass_sqm,
     resource_totals,
     start_fairness_metrics,
+    tile_alignment_issue,
+    TOWN_HALL_TYPES,
     transform_grid,
     transform_units,
 )
@@ -5522,13 +5526,25 @@ class PUDStudio(tk.Tk):
         if unit.x < 0 or unit.y < 0 or unit.x + width > map_w or unit.y + height > map_h:
             return f"The {width}×{height} footprint would extend outside the {map_w}×{map_h} map."
 
-        if self.prevent_overlap_var.get():
+        issue = tile_alignment_issue(unit.type_id, unit.x, unit.y)
+        if issue:
+            return issue
+
+        check_overlap = self.prevent_overlap_var.get()
+        check_clearance = unit.type_id in TOWN_HALL_TYPES or unit.type_id == GOLD_MINE_TYPE
+        if check_overlap or check_clearance:
             proposed = (unit.x, unit.y, width, height)
             ignored = set(ignore_indices or ())
             if ignore_index is not None:
                 ignored.add(ignore_index)
             for index, other in enumerate(self.pud.units):
                 if index in ignored:
+                    continue
+                if check_clearance:
+                    issue = hall_mine_clearance_issue(unit.type_id, unit.x, unit.y, other.type_id, other.x, other.y)
+                    if issue:
+                        return issue
+                if not check_overlap:
                     continue
                 ow, oh = self._object_footprint(other.type_id)
                 if self._rectangles_overlap(proposed, (other.x, other.y, ow, oh)):
@@ -5598,6 +5614,9 @@ class PUDStudio(tk.Tk):
             fw, fh = self._object_footprint(unit.type_id)
             rect = (unit.x, unit.y, fw, fh)
             for other_index, other in items[position + 1:]:
+                issue = hall_mine_clearance_issue(unit.type_id, unit.x, unit.y, other.type_id, other.x, other.y)
+                if issue:
+                    return issue
                 ow, oh = self._object_footprint(other.type_id)
                 if self._rectangles_overlap(rect, (other.x, other.y, ow, oh)):
                     return f"Selected objects #{index} and #{other_index} would overlap."
