@@ -11,7 +11,7 @@ import struct
 from typing import Iterable, Optional
 
 try:
-    from PIL import Image
+    from PIL import Image, ImageStat
 except ImportError:  # pragma: no cover
     Image = None
 
@@ -152,10 +152,22 @@ class AssetSourceReport:
 
 
 class GameAssetManager:
-    def __init__(self, settings_path: Optional[Path] = None):
+    """Load terrain using the documented Warcraft II transition order.
+
+    For modified artwork, pass ``detect_transition_inversion=True`` to
+    estimate the transition order from the tile images.
+    """
+
+    def __init__(
+        self,
+        settings_path: Optional[Path] = None,
+        *,
+        detect_transition_inversion: bool = False,
+    ):
         if settings_path is None:
             settings_path = Path.home() / ".pudstudio" / "settings.json"
         self.settings_path = settings_path
+        self._detect_transition_inversion = detect_transition_inversion
         self.root: Optional[Path] = None
         self._report: Optional[AssetSourceReport] = None
         self._cache: dict[int, GameTileset] = {}
@@ -467,6 +479,7 @@ class GameAssetManager:
                     f"{png_path}, {json_path}, mapped through {cv4}"
                     + (f" and metadata {classic_metadata}" if classic_metadata else "")
                 ),
+                detect_transition_inversion=self._detect_transition_inversion,
             )
         except GameAssetError as hd_error:
             raise GameAssetError(
@@ -490,6 +503,8 @@ class GameTileset:
         vr4: bytes,
         cv4: bytes,
         source_description: str,
+        *,
+        detect_transition_inversion: bool = False,
     ):
         if Image is None:
             raise GameAssetError("Pillow is required for game tile decoding.")
@@ -510,6 +525,7 @@ class GameTileset:
         self.vx4 = vx4
         self.vr4 = vr4
         self.cv4 = cv4
+        self._detect_transition_inversion = detect_transition_inversion
         self._cache: dict[tuple[int, int], Image.Image] = {}
         self._available: Optional[list[int]] = None
         self._valid_sets: dict[str, list[int]] = {}
@@ -669,23 +685,19 @@ class GameTileset:
 
     @staticmethod
     def _patch_mean(image: Image.Image, box: tuple[int, int, int, int]) -> tuple[float, float, float]:
-        pixels = list(image.crop(box).getdata())
-        if not pixels:
-            return (0.0, 0.0, 0.0)
-        count = float(len(pixels))
-        return tuple(sum(pixel[channel] for pixel in pixels) / count for channel in range(3))
+        red, green, blue, *_ = ImageStat.Stat(image.crop(box)).mean
+        return red, green, blue
 
     @staticmethod
     def _color_distance(a: tuple[float, float, float], b: tuple[float, float, float]) -> float:
         return sum((a[channel] - b[channel]) ** 2 for channel in range(3))
 
     def transition_is_inverted(self, group: int) -> bool:
-        """Detect whether a tileset stores the transition pair opposite to the spec wording.
-
-        Most tilesets follow the documented filled/clear order, but this calibration
-        keeps custom/BNE tile art from producing a dark-ground edge whose pixels are
-        visually reversed against the neighboring light-ground or coast tile.
-        """
+        """Estimate custom transition order when explicitly enabled."""
+        # All four stock tilesets follow the PUD shape masks. Their textures
+        # can be visually closer to a neighboring material and fool calibration.
+        if not getattr(self, "_detect_transition_inversion", False):
+            return False
         cache = getattr(self, "_transition_inverted_cache", None)
         if cache is None:
             cache = {}
@@ -862,6 +874,8 @@ class RemasteredHDTileset(GameTileset):
         palette_bytes: Optional[bytes],
         classic_atlas_json: Optional[Path],
         source_description: str,
+        *,
+        detect_transition_inversion: bool = False,
     ):
         if Image is None:
             raise GameAssetError("Pillow is required for Remastered HD tile decoding.")
@@ -871,6 +885,7 @@ class RemasteredHDTileset(GameTileset):
             raise GameAssetError(f"Invalid Remastered terrain JSON: {atlas_json}")
         self.era = int(era)
         self.source_description = source_description
+        self._detect_transition_inversion = detect_transition_inversion
         self.atlas_json = Path(atlas_json)
         self.atlas_png = Path(atlas_png)
         self.cv4 = bytes(cv4 or b"")
