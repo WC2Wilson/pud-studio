@@ -2,25 +2,15 @@ from __future__ import annotations
 
 from collections import Counter, deque
 from dataclasses import replace
+from functools import cache
 import math
 from typing import Callable, Iterable, Iterator, Sequence
 
+from .game_assets import GameTileset, GROUP_TO_MATERIAL
 from .pud_core import UnitRecord
 
 
-FALLBACK_MATERIAL_BY_GROUP = {
-    0x0: "light_water",
-    0x1: "light_water",
-    0x2: "dark_water",
-    0x3: "light_coast",
-    0x4: "dark_coast",
-    0x5: "light_ground",
-    0x6: "dark_ground",
-    0x7: "forest",
-    0x8: "mountains",
-    0x9: "human_wall",
-    0xA: "orc_wall",
-}
+FALLBACK_MATERIAL_BY_GROUP = {0x0: "light_water", **GROUP_TO_MATERIAL}
 
 
 GOLD_TYPES = {0x56, 0x5C}
@@ -66,19 +56,23 @@ def hall_mine_clearance_issue(
 
 
 def dominant_tile_material(atlas, tile_id: int) -> str:
+    tile_id = int(tile_id)
     if atlas is not None:
         try:
-            corners = tuple(atlas.tile_corner_materials(int(tile_id)))
+            corners = tuple(atlas.tile_corner_materials(tile_id))
             if corners:
-                counts = Counter(corners)
-                return counts.most_common(1)[0][0]
+                return GameTileset.dominant_material(corners)
         except Exception:
             pass
-    return FALLBACK_MATERIAL_BY_GROUP.get((int(tile_id) >> 4) & 0xF, "unknown")
+    if 0 <= tile_id <= 0xFF:
+        return FALLBACK_MATERIAL_BY_GROUP.get(tile_id >> 4, "unknown")
+    corners = GameTileset.known_tile_corner_materials(tile_id)
+    return GameTileset.dominant_material(corners) if corners else "unknown"
 
 
 def material_grid(terrain: Iterable[int], atlas=None) -> list[str]:
-    return [dominant_tile_material(atlas, tile_id) for tile_id in terrain]
+    classify = cache(lambda tile_id: dominant_tile_material(atlas, tile_id))
+    return [classify(tile_id) for tile_id in terrain]
 
 
 def connected_region_sizes(
@@ -334,7 +328,7 @@ def spiral_positions(origin_x: int, origin_y: int, radius: int) -> Iterator[tupl
 
 def nearest_legal_position(
     unit: UnitRecord,
-    issue_for: Callable[[UnitRecord], str | None],
+    issue_for: Callable[[UnitRecord], object | None],
     *,
     radius: int = 24,
 ) -> UnitRecord | None:
