@@ -125,6 +125,14 @@ While painting, the live HUD can show the cursor coordinates, MTXM tile ID, SQM 
 
 Drag to paint a continuous stroke. One Undo reverses the whole stroke. Use **Fit Map** beside the zoom selector to see the full map, or drag with the middle mouse button to pan.
 
+### Copy a terrain region
+
+1. Choose **Select Region** under **Terrain Region** and drag over the tiles to copy.
+2. Click **Copy** or press **Ctrl+C**. The clipboard stores the exact terrain, movement, region, and oil data for those tiles.
+3. Click **Paste** or press **Ctrl+V**, then move the pointer to preview the footprint. Click once to stamp the region. Repeat as needed, or press **Esc** to finish. Each stamp has its own Undo step.
+
+The clipboard stays available when you open another map. The destination must use the same effective tileset and have room for the entire rectangle. Use the **Units & Buildings** tools to copy objects.
+
 ## 3. Place units and buildings
 
 Press **Ctrl+2** or switch to **Units & Buildings**.
