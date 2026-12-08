@@ -15,6 +15,7 @@ from pudstudio.game_assets import (
     GameAssetManager,
     GameTileset,
 )
+from pudstudio.map_tools import dominant_tile_material, material_grid
 
 
 class TransitionOrderTests(unittest.TestCase):
@@ -106,6 +107,31 @@ class TransitionOrderTests(unittest.TestCase):
 
         self.assertFalse(standard.transition_is_inverted(1))
         self.assertTrue(custom.transition_is_inverted(1))
+
+
+class AssetlessAuditMaterialTests(unittest.TestCase):
+    def test_stock_transitions_and_walls_are_classified_without_art(self):
+        self.assertEqual(
+            material_grid([0x50, 0x700, 0x760, 0x120, 0x1B0, 0x805, 0x975, 0x7F0, 0xA40]),
+            [
+                "light_ground", "light_ground", "forest", "dark_water", "light_water",
+                "human_wall", "orc_wall", "unknown", "unknown",
+            ],
+        )
+
+    def test_material_grid_reuses_the_atlas_result_for_identical_tiles(self):
+        class Atlas:
+            def __init__(self):
+                self.calls = []
+
+            def tile_corner_materials(self, tile_id):
+                self.calls.append(tile_id)
+                return ("forest",) * 4
+
+        atlas = Atlas()
+        self.assertEqual(material_grid([0x700, 0x760, 0x700], atlas), ["forest"] * 3)
+        self.assertEqual(atlas.calls, [0x700, 0x760])
+        self.assertEqual(dominant_tile_material(None, 0x700), "light_ground")
 
 
 if __name__ == "__main__":

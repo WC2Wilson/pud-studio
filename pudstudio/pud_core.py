@@ -552,6 +552,16 @@ class PUDFile:
             raise PUDFormatError("DIM chunk is shorter than four bytes.")
         return struct.unpack_from("<HH", raw)
 
+    def _require_grid_dimensions(self) -> tuple[int, int]:
+        """Check the on-disk size before using it to allocate a map layer."""
+        width, height = self.dimensions
+        if not all(MIN_MAP_DIMENSION <= size <= MAX_MAP_DIMENSION for size in (width, height)):
+            raise PUDFormatError(
+                f"Map dimensions {width}×{height} are outside the supported range "
+                f"of {MIN_MAP_DIMENSION}–{MAX_MAP_DIMENSION} tiles per axis."
+            )
+        return width, height
+
     def set_dimensions(self, width: int, height: int, fill_tile: int = 0x70) -> None:
         if not (MIN_MAP_DIMENSION <= width <= MAX_MAP_DIMENSION):
             raise ValueError(
@@ -632,7 +642,7 @@ class PUDFile:
 
     @property
     def terrain(self) -> list[int]:
-        width, height = self.dimensions
+        width, height = self._require_grid_dimensions()
         chunk = self.require_chunk("MTXM")
         expected = width * height * 2
         raw = bytes(chunk.data)
@@ -649,7 +659,7 @@ class PUDFile:
         self.set_chunk("MTXM", struct.pack(f"<{len(values)}H", *(v & 0xFFFF for v in values)))
 
     def grid_words(self, tag: str, default: int = 0) -> list[int]:
-        width, height = self.dimensions
+        width, height = self._require_grid_dimensions()
         count = width * height
         chunk = self.get_chunk(tag)
         if not chunk:
@@ -667,7 +677,7 @@ class PUDFile:
         self.set_chunk(tag, struct.pack(f"<{len(values)}H", *(v & 0xFFFF for v in values)))
 
     def grid_bytes(self, tag: str, default: int = 0) -> list[int]:
-        width, height = self.dimensions
+        width, height = self._require_grid_dimensions()
         count = width * height
         chunk = self.get_chunk(tag)
         if not chunk:
@@ -767,11 +777,13 @@ class PUDFile:
 
         try:
             width, height = self.dimensions
-        except Exception as exc:
+        except PUDFormatError as exc:
             issues.append(ValidationIssue("error", str(exc), "DIM "))
             return issues
 
-        if not (MIN_MAP_DIMENSION <= width <= MAX_MAP_DIMENSION):
+        width_supported = MIN_MAP_DIMENSION <= width <= MAX_MAP_DIMENSION
+        height_supported = MIN_MAP_DIMENSION <= height <= MAX_MAP_DIMENSION
+        if not width_supported:
             issues.append(ValidationIssue(
                 "error",
                 f"Width {width} is outside PUD Studio's supported range "
@@ -787,7 +799,7 @@ class PUDFile:
                 "DIM ",
             ))
 
-        if not (MIN_MAP_DIMENSION <= height <= MAX_MAP_DIMENSION):
+        if not height_supported:
             issues.append(ValidationIssue(
                 "error",
                 f"Height {height} is outside PUD Studio's supported range "
@@ -803,7 +815,7 @@ class PUDFile:
                 "DIM ",
             ))
 
-        if width > CLASSIC_MAP_DIMENSION or height > CLASSIC_MAP_DIMENSION:
+        if width_supported and height_supported and max(width, height) > CLASSIC_MAP_DIMENSION:
             issues.append(ValidationIssue(
                 "warning",
                 "Extended map size: PUD Studio supports editing and saving this map, "
@@ -835,7 +847,7 @@ class PUDFile:
         # Detect the Beta 0.20 tree/rock region bug without requiring game assets.
         # Forest solids are 0x70-0x7F and forest/ground transitions use group 0x07.
         # Mountain solids are 0x80-0x8F and mountain/coast transitions use group 0x04.
-        try:
+        if width_supported and height_supported and self.get_chunk("MTXM") is not None:
             terrain = self.terrain
             sqm = self.grid_words("SQM ", default=1)
             regm = self.grid_words("REGM", default=0x4000)
@@ -876,8 +888,6 @@ class PUDFile:
                     "Use Tools -> Repair Dark Grass Buildability.",
                     "SQM ",
                 ))
-        except Exception:
-            pass
 
         udta_chunk = self.get_chunk("UDTA")
         if udta_chunk and len(udta_chunk.data) != UDTAData.SIZE:
@@ -933,7 +943,7 @@ class PUDFile:
 
     def analysis_summary(self, unit_names: Optional[dict[int, str]] = None) -> dict:
         unit_names = unit_names or {}
-        width, height = self.dimensions
+        width, height = self._require_grid_dimensions()
         terrain = self.terrain
         units = self.units
         unit_counts: dict[str, int] = {}
@@ -1013,13 +1023,11 @@ def render_layer(
     """Render the full layer or a tile rectangle with exclusive right/bottom edges."""
     if Image is None:
         raise RuntimeError("Pillow is required for map rendering.")
-    width, height = pud.dimensions
+    width, height = pud._require_grid_dimensions()
     left, top, right, bottom = tile_bounds if tile_bounds is not None else (0, 0, width, height)
     if not (0 <= left < right <= width and 0 <= top < bottom <= height):
         raise ValueError("Render bounds must fit inside the map.")
     tile_size = (tile_pixels, tile_pixels)
-    result = Image.new("RGB", ((right - left) * tile_pixels, (bottom - top) * tile_pixels))
-
     if layer == "SQM Pathing":
         values = pud.grid_words("SQM ")
     elif layer == "Oil Map":
@@ -1028,6 +1036,7 @@ def render_layer(
         values = pud.grid_words("REGM")
     else:
         values = pud.terrain
+    result = Image.new("RGB", ((right - left) * tile_pixels, (bottom - top) * tile_pixels))
 
     def tile_for(value):
         if layer == "Terrain":

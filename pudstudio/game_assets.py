@@ -655,8 +655,12 @@ class GameTileset:
             return GROUP_TO_MATERIAL.get(tile_id >> 4)
         return None
 
-    def tile_corner_materials(self, tile_id: int) -> tuple[str, str, str, str]:
-        solid = self.material_from_tile_id(tile_id)
+    @classmethod
+    def known_tile_corner_materials(
+        cls, tile_id: int, *, invert_transition: bool = False,
+    ) -> tuple[str, str, str, str] | None:
+        """Decode documented PUD tile corners without needing tile images."""
+        solid = cls.material_from_tile_id(tile_id)
         if solid:
             return (solid, solid, solid, solid)
 
@@ -665,18 +669,23 @@ class GameTileset:
         shape = (tile_id >> 4) & 0xF
         mask = SHAPE_TO_MASK.get(shape)
         if pair and mask is not None:
-            if self.transition_is_inverted(group):
+            if invert_transition:
                 mask ^= 0xF
             result = []
             for bit in (8, 4, 2, 1):
                 result.append(pair[0] if mask & bit else pair[1])
             return tuple(result)  # type: ignore[return-value]
 
-        # Unknown tiles default to a conservative terrain classification.
         if group in (8, 9):
             wall = "human_wall" if group == 8 else "orc_wall"
             return (wall, wall, wall, wall)
-        return ("light_ground",) * 4
+        return None
+
+    def tile_corner_materials(self, tile_id: int) -> tuple[str, str, str, str]:
+        group = tile_id >> 8
+        shape = (tile_id >> 4) & 0xF
+        invert = group in TRANSITION_PAIRS and shape in SHAPE_TO_MASK and self.transition_is_inverted(group)
+        return self.known_tile_corner_materials(tile_id, invert_transition=invert) or ("light_ground",) * 4
 
     @staticmethod
     def dominant_material(corners: Iterable[str]) -> str:

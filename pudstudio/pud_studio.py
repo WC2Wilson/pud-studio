@@ -66,7 +66,6 @@ from .generator_randomize import (
 from .map_tools import (
     connected_region_sizes,
     fairness_spread,
-    GOLD_MINE_TYPE,
     hall_mine_clearance_issue,
     line_cells,
     material_grid,
@@ -84,11 +83,10 @@ from .map_tools import (
     repair_dark_grass_sqm,
     resource_totals,
     start_fairness_metrics,
-    tile_alignment_issue,
-    TOWN_HALL_TYPES,
     transform_grid,
     transform_units,
 )
+from .placement import PlacementChecker, PlacementFinding, rectangles_overlap
 from .terrain_autotile import (
     invalid_lattice_tiles,
     lattice_from_material_grid,
@@ -265,8 +263,9 @@ class PUDStudio(tk.Tk):
         self._object_gesture_dirty = False
         self.object_clipboard: list[UnitRecord] = []
         self.object_clipboard_origin: tuple[int, int] = (0, 0)
-        self._suppress_unit_tree_selection = False
         self.last_cursor_tile: tuple[int, int] | None = None
+        self._located_tile: tuple[int, int] | None = None
+        self._tile_locator_after_id: str | None = None
         self.unit_canvas_photos: list[object] = []
         self.unit_preview_photo = None
         self._unit_data_is_resource = False
@@ -989,7 +988,7 @@ class PUDStudio(tk.Tk):
         tools_menu.add_separator()
         tools_menu.add_command(label="Bulk Object Tools…", command=self.bulk_object_tools_dialog)
         tools_menu.add_command(label="Auto-Repair Object Placement…", command=self.auto_repair_objects_dialog)
-        tools_menu.add_command(label="Map Audit Report…", command=self.map_audit_dialog)
+        tools_menu.add_command(label="Map Audit Report…", accelerator="Shift+F5", command=self.map_audit_dialog)
         tools_menu.add_separator()
         tools_menu.add_command(label="Repair Tree / Rock Gameplay Flags", command=self.repair_tree_rock_flags)
         tools_menu.add_command(label="Repair Dark Grass Buildability", command=self.repair_dark_grass_buildability)
@@ -1014,16 +1013,18 @@ class PUDStudio(tk.Tk):
         commandbar = ttk.Frame(self, style="Panel.TFrame", padding=(8, 6))
         commandbar.pack(side="top", fill="x")
         ttk.Label(commandbar, text=APP_TITLE, style="Header.TLabel").pack(side="left", padx=(2, 14))
-        ttk.Button(commandbar, text="New", command=self.new_map_dialog).pack(side="left", padx=2)
-        ttk.Button(commandbar, text="Open", command=self.open_dialog).pack(side="left", padx=2)
-        ttk.Button(commandbar, text="Save", command=self.save, style="Accent.TButton").pack(side="left", padx=2)
+        ttk.Button(commandbar, text="New", width=0, command=self.new_map_dialog).pack(side="left", padx=2)
+        ttk.Button(commandbar, text="Open", width=0, command=self.open_dialog).pack(side="left", padx=2)
+        ttk.Button(commandbar, text="Save", width=0, command=self.save, style="Accent.TButton").pack(side="left", padx=2)
         ttk.Separator(commandbar, orient="vertical").pack(side="left", fill="y", padx=8, pady=2)
-        ttk.Button(commandbar, text="Undo", command=self.undo).pack(side="left", padx=2)
-        ttk.Button(commandbar, text="Redo", command=self.redo).pack(side="left", padx=2)
+        ttk.Button(commandbar, text="Undo", width=0, command=self.undo).pack(side="left", padx=2)
+        ttk.Button(commandbar, text="Redo", width=0, command=self.redo).pack(side="left", padx=2)
         ttk.Separator(commandbar, orient="vertical").pack(side="left", fill="y", padx=8, pady=2)
         ttk.Button(commandbar, text="Generate World", command=self.generate_custom_map_dialog).pack(side="left", padx=2)
-        ttk.Button(commandbar, text="Validate", command=self.run_validation).pack(side="left", padx=2)
-        ttk.Button(commandbar, text="Help  F1", command=self.open_help).pack(side="right", padx=2)
+        ttk.Button(commandbar, text="Validate", width=0, command=self.run_validation).pack(side="left", padx=2)
+        ttk.Button(commandbar, text="Map Audit", width=0, command=self.map_audit_dialog).pack(side="left", padx=2)
+        ttk.Button(commandbar, text="Go to Tile…", width=0, command=self.go_to_tile_dialog).pack(side="left", padx=2)
+        ttk.Button(commandbar, text="Help  F1", width=0, command=self.open_help).pack(side="right", padx=2)
 
         self.status_var = tk.StringVar(value="Ready")
         statusbar = ttk.Frame(self, style="Panel.TFrame")
@@ -1077,8 +1078,10 @@ class PUDStudio(tk.Tk):
         self.bind_all("<Control-Key-1>", lambda _e: self._set_edit_mode("Terrain"))
         self.bind_all("<Control-Key-2>", lambda _e: self._set_edit_mode("Objects"))
         self.bind_all("<Control-g>", lambda _e: self.generate_custom_map_dialog())
+        self.bind("<Control-l>", self.go_to_tile_dialog)
         self.bind("<Escape>", self._cancel_terrain_region)
         self.bind("<F5>", self.run_validation)
+        self.bind("<Shift-F5>", lambda _event: self.map_audit_dialog())
 
     # ------------------------------------------------------------------
     # Map tab
@@ -1861,8 +1864,25 @@ class PUDStudio(tk.Tk):
         right = ttk.LabelFrame(self.units_tab, text="Unit Record")
         right.pack(side="right", fill="y", padx=8, pady=8)
 
+        filters = ttk.Frame(left)
+        filters.pack(fill="x", pady=(0, 6))
+        self.units_search_var = tk.StringVar()
+        self.units_owner_filter_var = tk.StringVar(value="Any owner")
+        self.units_match_count_var = tk.StringVar()
+        ttk.Label(filters, text="Name or type ID").pack(side="left", padx=(0, 5))
+        ttk.Entry(filters, textvariable=self.units_search_var, width=18).pack(side="left", fill="x", expand=True)
+        owner_filter = ttk.Combobox(
+            filters, state="readonly", textvariable=self.units_owner_filter_var,
+            values=("Any owner", *PLAYER_LABELS), width=21,
+        )
+        owner_filter.pack(side="left", padx=6)
+        ttk.Button(filters, text="Clear filters", width=0, command=self._clear_units_filters).pack(side="left")
+        ttk.Label(filters, textvariable=self.units_match_count_var, style="Muted.TLabel").pack(side="right", padx=(6, 0))
+
+        list_frame = ttk.Frame(left)
+        list_frame.pack(fill="both", expand=True)
         columns = ("index", "x", "y", "type", "name", "owner", "data")
-        self.units_tree = ttk.Treeview(left, columns=columns, show="headings", selectmode="extended")
+        self.units_tree = ttk.Treeview(list_frame, columns=columns, show="headings", selectmode="extended")
         headings = {
             "index": "#", "x": "X", "y": "Y", "type": "Type", "name": "Name", "owner": "Owner", "data": "Amount / Data"
         }
@@ -1871,11 +1891,14 @@ class PUDStudio(tk.Tk):
             self.units_tree.heading(col, text=headings[col])
             self.units_tree.column(col, width=widths[col], anchor="center" if col != "name" else "w")
         self.units_tree.pack(side="left", fill="both", expand=True)
-        scrollbar = ttk.Scrollbar(left, orient="vertical", command=self.units_tree.yview)
+        scrollbar = ttk.Scrollbar(list_frame, orient="vertical", command=self.units_tree.yview)
         scrollbar.pack(side="right", fill="y")
         self.units_tree.configure(yscrollcommand=scrollbar.set)
         self.units_tree.bind("<<TreeviewSelect>>", self._unit_selected)
-        self.units_tree.bind("<Double-1>", lambda _e: self.jump_to_selected_unit())
+        self.units_tree.bind("<Double-1>", self._jump_to_clicked_unit)
+        self.units_tree.bind("<Return>", lambda _event: self.jump_to_selected_unit())
+        self.units_search_var.trace_add("write", lambda *_args: self._filter_units_list())
+        owner_filter.bind("<<ComboboxSelected>>", lambda _event: self._filter_units_list())
 
         ttk.Label(right, text="X:").grid(row=0, column=0, sticky="w", padx=8, pady=6)
         ttk.Entry(right, textvariable=self.unit_vars["x"], width=26).grid(row=0, column=1, padx=8, pady=6)
@@ -2267,6 +2290,7 @@ class PUDStudio(tk.Tk):
         ttk.Button(buttons, text="Run Validation", command=self.run_validation).pack(side="left", padx=4)
         ttk.Button(buttons, text="Copy Report", command=self.copy_validation).pack(side="left", padx=4)
         ttk.Button(buttons, text="Export JSON…", command=self.export_analysis_json).pack(side="left", padx=4)
+        ttk.Button(buttons, text="Map Audit…", command=self.map_audit_dialog).pack(side="left", padx=4)
         self.validation_summary_var = tk.StringVar()
         ttk.Label(buttons, textvariable=self.validation_summary_var).pack(side="right", padx=4)
 
@@ -3717,11 +3741,12 @@ class PUDStudio(tk.Tk):
     def refresh_all(self):
         if not self.pud:
             return
+        self._clear_tile_locator()
         self._reset_terrain_selection()
         self._refresh_metadata_form()
         self.refresh_palette()
+        self.refresh_units_tree(preserve_selection=False)
         self.refresh_map_render()
-        self.refresh_units_tree()
         if not self.unit_vars["type"].get():
             self.unit_vars["x"].set("0")
             self.unit_vars["y"].set("0")
@@ -3813,10 +3838,13 @@ class PUDStudio(tk.Tk):
 
     def _refresh_viewport(self):
         self._viewport_after_id = None
+        if self._navigation_dimensions() is None:
+            return
         try:
             self._draw_viewport_image()
             self._draw_buildability_overlay()
             self._draw_terrain_paste_preview()
+            self.canvas.tag_raise("tilelocator")
         except PUDFormatError as exc:
             self.status_var.set(f"Map render failed: {exc}")
         self._update_minimap_viewport()
@@ -3962,9 +3990,17 @@ class PUDStudio(tk.Tk):
         self.grid_enabled = self.grid_var.get()
         self.units_enabled = self.units_var.get()
 
-        width, height = self.pud.dimensions
+        dimensions = self._navigation_dimensions()
         self.canvas.delete("all")
         self._rendered_tile_bounds = None
+        if dimensions is None:
+            self.canvas.configure(scrollregion=(0, 0, 0, 0))
+            self.minimap_canvas.delete("all")
+            self._minimap_geometry = None
+            self.status_context_var.set("")
+            self.status_var.set("Map rendering requires valid dimensions. Run Validation for details.")
+            return
+        width, height = dimensions
         self.canvas.configure(scrollregion=(0, 0, width * self.tile_pixels, height * self.tile_pixels))
         self.canvas.xview_moveto(view[0])
         self.canvas.yview_moveto(view[1])
@@ -3974,6 +4010,7 @@ class PUDStudio(tk.Tk):
         self.draw_units()
         self._draw_terrain_selection()
         self._draw_terrain_paste_preview()
+        self._draw_tile_locator()
         self._refresh_minimap()
         self._update_status_context()
 
@@ -4011,9 +4048,12 @@ class PUDStudio(tk.Tk):
 
     def draw_grid(self):
         self.canvas.delete("grid")
-        if not self.grid_enabled or not self.pud:
+        if not self.grid_enabled:
             return
-        width, height = self.pud.dimensions
+        dimensions = self._navigation_dimensions()
+        if dimensions is None:
+            return
+        width, height = dimensions
         color = "#ffffff" if self.tile_pixels >= 16 else "#b0b0b0"
         for x in range(width + 1):
             px = x * self.tile_pixels
@@ -4263,12 +4303,13 @@ class PUDStudio(tk.Tk):
             self.refresh_map_render()
 
     def _tile_at_canvas(self, canvas_x: int, canvas_y: int, *, clamp: bool = False) -> tuple[int, int] | None:
-        if not self.pud:
+        dimensions = self._navigation_dimensions()
+        if dimensions is None:
             return None
         x = int(self.canvas.canvasx(canvas_x) // self.tile_pixels)
         y = int(self.canvas.canvasy(canvas_y) // self.tile_pixels)
-        width, height = self.pud.dimensions
-        if clamp and width and height:
+        width, height = dimensions
+        if clamp:
             return max(0, min(x, width - 1)), max(0, min(y, height - 1))
         if 0 <= x < width and 0 <= y < height:
             return x, y
@@ -5024,19 +5065,22 @@ class PUDStudio(tk.Tk):
 
     def _layer_changed(self, _event=None):
         self.refresh_map_render()
-        self._update_status_context()
 
     def _zoom_changed(self, _event=None):
         pixels = round(float(self.zoom_combo.get().rstrip("%")) / 3.125)
         self._set_zoom(pixels, anchor=(self.canvas.winfo_width() // 2, self.canvas.winfo_height() // 2))
 
     def _set_zoom(self, pixels: int, *, anchor: tuple[int, int] | None = None):
-        if not self.pud or (pixels == self.tile_pixels and anchor is not None):
+        dimensions = self._navigation_dimensions()
+        if dimensions is None:
+            self.zoom_combo.set(f"{self.tile_pixels * 3.125:g}%")
+            return
+        if pixels == self.tile_pixels and anchor is not None:
             return
         view = (0.0, 0.0)
         if anchor is not None:
             x, y = anchor
-            width, height = self.pud.dimensions
+            width, height = dimensions
             tx = self.canvas.canvasx(x) / self.tile_pixels
             ty = self.canvas.canvasy(y) / self.tile_pixels
             inset = int(self.canvas.cget("highlightthickness")) + int(self.canvas.cget("borderwidth"))
@@ -5053,9 +5097,10 @@ class PUDStudio(tk.Tk):
         self.refresh_map_render(view=view)
 
     def _fit_map(self):
-        if not self.pud:
+        dimensions = self._navigation_dimensions()
+        if dimensions is None:
             return
-        width, height = self.pud.dimensions
+        width, height = dimensions
         inset = int(self.canvas.cget("highlightthickness")) + int(self.canvas.cget("borderwidth"))
         pixels = min(
             ZOOM_TILE_PIXELS[-1],
@@ -5063,6 +5108,122 @@ class PUDStudio(tk.Tk):
             (self.canvas.winfo_height() - 2 * inset) // height,
         )
         self._set_zoom(max(1, pixels))
+
+    def _navigation_dimensions(self) -> tuple[int, int] | None:
+        if not self.pud:
+            return None
+        try:
+            width, height = self.pud.dimensions
+        except PUDFormatError:
+            return None
+        if not all(MIN_MAP_DIMENSION <= size <= MAX_MAP_DIMENSION for size in (width, height)):
+            return None
+        return width, height
+
+    def go_to_tile_dialog(self, _event=None):
+        dimensions = self._navigation_dimensions()
+        if dimensions is None:
+            self.status_var.set("Go to Tile requires valid map dimensions.")
+            return "break"
+        width, height = dimensions
+
+        dialog = self._create_dialog(self)
+        dialog.title("Go to Tile")
+        dialog.transient(self)
+        dialog.resizable(False, False)
+        dialog.grab_set()
+        frame = ttk.Frame(dialog, padding=16)
+        frame.pack(fill="both", expand=True)
+        ttk.Label(frame, text=f"Tile coordinates start at 0. X 0–{width - 1}, Y 0–{height - 1}.").grid(
+            row=0, column=0, columnspan=2, sticky="w", pady=(0, 8),
+        )
+        entries = []
+        for row, label in enumerate(("X", "Y"), start=1):
+            ttk.Label(frame, text=label).grid(row=row, column=0, sticky="w", pady=3, padx=(0, 8))
+            entry = ttk.Entry(frame, width=12)
+            entry.grid(row=row, column=1, sticky="w", pady=3)
+            entries.append(entry)
+        x_entry, y_entry = entries
+
+        error_var = tk.StringVar(master=dialog)
+        ttk.Label(frame, textvariable=error_var, foreground="#ffa5aa").grid(
+            row=3, column=0, columnspan=2, sticky="w", pady=(4, 8),
+        )
+
+        def go(_event=None):
+            coordinates = []
+            for label, entry, limit in (("X", x_entry, width), ("Y", y_entry, height)):
+                try:
+                    value = int(entry.get())
+                except ValueError:
+                    value = -1
+                if not 0 <= value < limit:
+                    error_var.set(f"Enter a whole number for {label} from 0 to {limit - 1}.")
+                    entry.focus_set()
+                    entry.selection_range(0, "end")
+                    return "break"
+                coordinates.append(value)
+            if self._navigate_to_tile(*coordinates):
+                dialog.destroy()
+                self.canvas.focus_set()
+            else:
+                error_var.set("This tile is unavailable in the current map.")
+            return "break"
+
+        buttons = ttk.Frame(frame)
+        buttons.grid(row=4, column=0, columnspan=2, sticky="e")
+        ttk.Button(buttons, text="Cancel", command=dialog.destroy).pack(side="right", padx=(6, 0))
+        ttk.Button(buttons, text="Go", command=go, style="Accent.TButton").pack(side="right")
+        dialog.bind("<Return>", go)
+        dialog.bind("<Escape>", lambda _event: dialog.destroy())
+        x_entry.focus_set()
+        dialog.wait_window()
+        return "break"
+
+    def _navigate_to_tile(self, x: int, y: int, *, show_locator: bool = True) -> bool:
+        dimensions = self._navigation_dimensions()
+        if dimensions is None:
+            return False
+        width, height = dimensions
+        if not (0 <= x < width and 0 <= y < height):
+            return False
+
+        if self.notebook.select() != str(self.map_tab):
+            self.notebook.select(self.map_tab)
+            self.canvas.update_idletasks()
+        pixels = self.tile_pixels
+        inset = int(self.canvas.cget("highlightthickness")) + int(self.canvas.cget("borderwidth"))
+        view_w = self.canvas.winfo_width() - 2 * inset
+        view_h = self.canvas.winfo_height() - 2 * inset
+        self.canvas.xview_moveto(((x + 0.5) * pixels - view_w / 2) / (width * pixels))
+        self.canvas.yview_moveto(((y + 0.5) * pixels - view_h / 2) / (height * pixels))
+        self.canvas.focus_set()
+        self._clear_tile_locator()
+        if show_locator:
+            self._located_tile = (x, y)
+            self._draw_tile_locator()
+            self._tile_locator_after_id = self.after(5000, self._clear_tile_locator)
+        self.status_var.set(f"Located tile ({x}, {y}).")
+        return True
+
+    def _draw_tile_locator(self):
+        self.canvas.delete("tilelocator")
+        if self._located_tile is None:
+            return
+        x, y = self._located_tile
+        pixels = self.tile_pixels
+        cx, cy = (x + 0.5) * pixels, (y + 0.5) * pixels
+        radius = max(5, pixels / 2 + 1)
+        bounds = cx - radius, cy - radius, cx + radius, cy + radius
+        self.canvas.create_rectangle(*bounds, outline="#101419", width=4, tags=("tilelocator",))
+        self.canvas.create_rectangle(*bounds, outline="#ffdc76", width=2, tags=("tilelocator",))
+
+    def _clear_tile_locator(self):
+        if self._tile_locator_after_id is not None:
+            self.after_cancel(self._tile_locator_after_id)
+            self._tile_locator_after_id = None
+        self._located_tile = None
+        self.canvas.delete("tilelocator")
 
     def _toggle_grid(self):
         self.grid_enabled = self.grid_var.get()
@@ -5145,37 +5306,83 @@ class PUDStudio(tk.Tk):
         self._accept_metadata_edits(candidate)
         self.status_var.set("Metadata applied.")
 
-    def refresh_units_tree(self):
+    def _filter_units_list(self):
+        previous_selection = self.selected_unit_indices.copy()
+        self.refresh_units_tree(preserve_selection=True)
+        if self.selected_unit_indices != previous_selection:
+            self.draw_units()
+
+    def _jump_to_clicked_unit(self, event):
+        row = self.units_tree.identify_row(event.y)
+        if row:
+            self.focus_map_object(int(row))
+            return "break"
+
+    def _clear_units_filters(self):
+        self.units_owner_filter_var.set("Any owner")
+        if self.units_search_var.get():
+            self.units_search_var.set("")  # Its trace refreshes both filters.
+        else:
+            self._filter_units_list()
+
+    def refresh_units_tree(self, *, preserve_selection: bool = True):
+        query = self.units_search_var.get().strip().casefold()
+        owner = self._combo_int(self.units_owner_filter_var.get())
+        type_id = int(query) if len(query) <= 3 and query.isdecimal() else self._combo_int(query)
+        units = self.pud.units if self.pud else []
         self.units_tree.delete(*self.units_tree.get_children())
-        if not self.pud:
-            return
-        for index, unit in enumerate(self.pud.units):
+        visible = set()
+        for index, unit in enumerate(units):
+            name = self.unit_names.get(unit.type_id, "Unknown")
+            if owner is not None and unit.owner != owner:
+                continue
+            if query and query not in name.casefold() and type_id != unit.type_id:
+                continue
             data_text = f"{unit.resource_amount:,}" if unit.is_resource_node else f"0x{unit.data:04X}"
             self.units_tree.insert(
                 "", "end", iid=str(index),
-                values=(index, unit.x, unit.y, f"0x{unit.type_id:02X}", self.unit_names.get(unit.type_id, "Unknown"), unit.owner, data_text),
+                values=(index, unit.x, unit.y, f"0x{unit.type_id:02X}", name, unit.owner, data_text),
             )
+            visible.add(index)
+        self.units_match_count_var.set(f"{len(visible):,} of {len(units):,} objects")
+        previous_primary = self.selected_unit_index
+        self.selected_unit_indices.intersection_update(visible if preserve_selection else ())
+        if previous_primary not in self.selected_unit_indices:
+            self.selected_unit_index = min(self.selected_unit_indices, default=None)
+        self._sync_units_tree_selection()
+        if self.selected_unit_index is not None and self.selected_unit_index != previous_primary:
+            self._load_unit_fields(units[self.selected_unit_index])
 
-    def _unit_selected(self, _event=None):
-        if self._suppress_unit_tree_selection:
+    def _sync_units_tree_selection(self, *, see_primary: bool = False):
+        selection = tuple(str(index) for index in sorted(self.selected_unit_indices))
+        if selection != self.units_tree.selection():
+            self.units_tree.selection_set(selection)
+        primary = str(self.selected_unit_index) if self.selected_unit_index is not None else ""
+        self.units_tree.focus(primary)
+        if primary and see_primary:
+            self.units_tree.see(primary)
+
+    def _unit_selected(self, event=None):
+        indices = {int(iid) for iid in self.units_tree.selection()}
+        # Tk queues selection events during rebuilds. Ignore echoes of our own sync.
+        if event is not None and indices == self.selected_unit_indices:
             return
-        selection = self.units_tree.selection()
-        if not selection or not self.pud:
+        units = self.pud.units if self.pud else []
+        indices = {index for index in indices if 0 <= index < len(units)}
+        if not indices:
             self.selected_unit_indices.clear()
             self.selected_unit_index = None
             self.draw_units()
             return
-        indices = {int(value) for value in selection if str(value).isdigit()}
-        units = self.pud.units
-        indices = {index for index in indices if 0 <= index < len(units)}
-        if not indices:
-            return
         focus = self.units_tree.focus()
         index = int(focus) if focus and focus.isdigit() and int(focus) in indices else min(indices)
-        unit = units[index]
         self.selected_unit_indices = indices
         self.selected_unit_index = index
         self._enter_object_edit_mode()
+        self._load_unit_fields(units[index])
+        self.draw_units()
+
+    def _load_unit_fields(self, unit: UnitRecord):
         self._unit_data_is_resource = unit.is_resource_node
         self.unit_vars["x"].set(str(unit.x))
         self.unit_vars["y"].set(str(unit.y))
@@ -5187,8 +5394,6 @@ class PUDStudio(tk.Tk):
         self.unit_data_label.configure(text="Resource amount:" if unit.is_resource_node else "UNIT options / data:")
         self.unit_name_var.set(self.unit_names.get(unit.type_id, "Unknown unit type"))
         self._refresh_unit_preview(unit.type_id)
-        self.draw_units()
-        self._refresh_object_inspector()
 
     def _unit_from_fields(self) -> UnitRecord | None:
         try:
@@ -5244,10 +5449,14 @@ class PUDStudio(tk.Tk):
 
     def update_unit(self):
         selection = self.units_tree.selection()
-        unit = self._unit_from_fields()
-        if not selection or not unit or not self.pud:
+        if not selection or not self.pud:
             return
-        index = int(selection[0])
+        unit = self._unit_from_fields()
+        if not unit:
+            return
+        index = self.selected_unit_index
+        if index is None or str(index) not in selection:
+            return
         units = self.pud.units
         if index >= len(units):
             return
@@ -5259,8 +5468,9 @@ class PUDStudio(tk.Tk):
         units[index] = unit
         self.pud.units = units
         self.mark_dirty()
-        self.refresh_units_tree()
-        self.units_tree.selection_set(str(index))
+        self.refresh_units_tree(preserve_selection=False)
+        if self.units_tree.exists(str(index)):
+            self._select_unit_index(index)
         self.refresh_map_render()
         self.refresh_chunks_tree()
 
@@ -5269,7 +5479,8 @@ class PUDStudio(tk.Tk):
             return []
         selection = {int(value) for value in self.units_tree.selection() if str(value).isdigit()}
         selection |= set(self.selected_unit_indices)
-        return sorted(index for index in selection if 0 <= index < len(self.pud.units))
+        unit_count = len(self.pud.units)
+        return sorted(index for index in selection if 0 <= index < unit_count and self.units_tree.exists(str(index)))
 
     def copy_selected_objects(self):
         if not self.pud:
@@ -5419,14 +5630,10 @@ class PUDStudio(tk.Tk):
         return "break"
 
     def delete_unit(self):
-        if not self.pud:
-            return
-        selection = {int(value) for value in self.units_tree.selection() if str(value).isdigit()}
-        selection |= set(self.selected_unit_indices)
-        units = self.pud.units
-        selection = {index for index in selection if 0 <= index < len(units)}
+        selection = self._selected_object_indices()
         if not selection:
             return
+        units = self.pud.units
         self.push_undo()
         for index in sorted(selection, reverse=True):
             units.pop(index)
@@ -5440,22 +5647,28 @@ class PUDStudio(tk.Tk):
 
     def jump_to_selected_unit(self):
         selection = self.units_tree.selection()
-        if not selection or not self.pud:
-            return
-        index = int(selection[0])
+        if selection:
+            primary = self.units_tree.focus()
+            self.focus_map_object(int(primary if primary in selection else selection[0]), preserve_selection=True)
+
+    def focus_map_object(self, index: int, *, preserve_selection: bool = False) -> bool:
+        """Find a UNIT record, with Object List as the fallback for off-map anchors."""
+        if not self.pud:
+            return False
         units = self.pud.units
-        if index >= len(units):
-            return
+        if not 0 <= index < len(units):
+            return False
         unit = units[index]
-        width, height = self.pud.dimensions
-        x_fraction = max(0.0, min(1.0, (unit.x * self.tile_pixels - self.canvas.winfo_width() / 2) / max(1, width * self.tile_pixels)))
-        y_fraction = max(0.0, min(1.0, (unit.y * self.tile_pixels - self.canvas.winfo_height() / 2) / max(1, height * self.tile_pixels)))
-        self._enter_object_edit_mode()
-        self.notebook.select(self.map_tab)
-        self.canvas.xview_moveto(x_fraction)
-        self.canvas.yview_moveto(y_fraction)
-        self.selected_unit_index = index
-        self.draw_units()
+        located = self._navigate_to_tile(unit.x, unit.y, show_locator=False)
+        if not located:
+            self.notebook.select(self.units_tab)
+            self.units_tree.focus_set()
+        self._select_unit_index(index, additive=located and preserve_selection)
+        if located:
+            self.status_var.set(f"Selected object #{index} at ({unit.x}, {unit.y}).")
+        else:
+            self.status_var.set(f"Selected object #{index} at ({unit.x}, {unit.y}) in Object List. Its tile is unavailable.")
+        return located
 
     def use_cursor_for_unit(self):
         tile = getattr(self, "last_cursor_tile", None)
@@ -5724,83 +5937,30 @@ class PUDStudio(tk.Tk):
                 return index
         return None
 
-    @staticmethod
-    def _rectangles_overlap(a: tuple[int, int, int, int], b: tuple[int, int, int, int]) -> bool:
-        ax, ay, aw, ah = a
-        bx, by, bw, bh = b
-        return ax < bx + bw and ax + aw > bx and ay < by + bh and ay + ah > by
+    _rectangles_overlap = staticmethod(rectangles_overlap)
+
+    def _editor_placement_checker(self) -> PlacementChecker:
+        return PlacementChecker(
+            self.pud, self.unit_names,
+            check_overlap=self.prevent_overlap_var.get(), check_terrain=self.check_terrain_var.get(),
+        )
 
     def _placement_issue(self, unit: UnitRecord, ignore_index: int | None = None, ignore_indices: set[int] | None = None) -> str | None:
         if not self.pud:
             return "No map is open."
-        map_w, map_h = self.pud.dimensions
-        width, height = self._object_footprint(unit.type_id)
-        if unit.x < 0 or unit.y < 0 or unit.x + width > map_w or unit.y + height > map_h:
-            return f"The {width}×{height} footprint would extend outside the {map_w}×{map_h} map."
-
-        issue = tile_alignment_issue(unit.type_id, unit.x, unit.y)
-        if issue:
-            return issue
-
-        check_overlap = self.prevent_overlap_var.get()
-        check_clearance = unit.type_id in TOWN_HALL_TYPES or unit.type_id == GOLD_MINE_TYPE
-        if check_overlap or check_clearance:
-            proposed = (unit.x, unit.y, width, height)
-            ignored = set(ignore_indices or ())
-            if ignore_index is not None:
-                ignored.add(ignore_index)
-            for index, other in enumerate(self.pud.units):
-                if index in ignored:
-                    continue
-                if check_clearance:
-                    issue = hall_mine_clearance_issue(unit.type_id, unit.x, unit.y, other.type_id, other.x, other.y)
-                    if issue:
-                        return issue
-                if not check_overlap:
-                    continue
-                ow, oh = self._object_footprint(other.type_id)
-                if self._rectangles_overlap(proposed, (other.x, other.y, ow, oh)):
-                    name = self.unit_names.get(other.type_id, f"type 0x{other.type_id:02X}")
-                    return f"The footprint overlaps {name} at ({other.x}, {other.y})."
-
-        if self.check_terrain_var.get() and 0 <= unit.type_id < UDTAData.UNIT_COUNT:
-            try:
-                udta = self.pud.udta
-                movement = udta.get("movement_type", unit.type_id)
-                shore = udta.flag_enabled(unit.type_id, 16)
-                if movement != 1:
-                    regm = self.pud.grid_words("REGM", default=0x4000)
-                    cells = [regm[(unit.y + yy) * map_w + unit.x + xx] for yy in range(height) for xx in range(width)]
-                    land_cells = sum(1 for value in cells if value != 0)
-                    water_cells = len(cells) - land_cells
-                    if shore:
-                        if not land_cells or not water_cells:
-                            return "Shore buildings must touch both land and water movement cells."
-                    elif movement == 2 and land_cells:
-                        return "Naval objects must be placed entirely on water."
-                    elif movement == 0 and water_cells:
-                        return "Land objects must be placed entirely on land."
-            except Exception:
-                pass
-        return None
+        issue = self._editor_placement_checker().issue_for(unit, ignore_index, ignore_indices)
+        return issue.message if issue else None
 
     def _select_unit_indices(self, indices, primary: int | None = None):
         if not self.pud:
             return
-        valid = sorted({int(index) for index in indices if 0 <= int(index) < len(self.pud.units)})
+        unit_count = len(self.pud.units)
+        valid = sorted({int(index) for index in indices if 0 <= int(index) < unit_count})
+        if any(not self.units_tree.exists(str(index)) for index in valid):
+            self._clear_units_filters()
         self.selected_unit_indices = set(valid)
         self.selected_unit_index = primary if primary in self.selected_unit_indices else (valid[0] if valid else None)
-        self._suppress_unit_tree_selection = True
-        try:
-            current_selection = self.units_tree.selection()
-            if current_selection:
-                self.units_tree.selection_remove(*current_selection)
-            if valid:
-                self.units_tree.selection_set(tuple(str(index) for index in valid))
-                self.units_tree.focus(str(self.selected_unit_index))
-                self.units_tree.see(str(self.selected_unit_index))
-        finally:
-            self._suppress_unit_tree_selection = False
+        self._sync_units_tree_selection(see_primary=True)
         if self.selected_unit_index is not None:
             self._unit_selected()
         else:
@@ -5816,20 +5976,21 @@ class PUDStudio(tk.Tk):
     def _group_placement_issue(self, candidates: dict[int, UnitRecord]) -> str | None:
         if not self.pud or not candidates:
             return None
+        checker = self._editor_placement_checker()
         ignored = set(candidates)
-        for index, unit in candidates.items():
-            issue = self._placement_issue(unit, ignore_indices=ignored)
+        for unit in candidates.values():
+            issue = checker.issue_for(unit, ignore_indices=ignored)
             if issue:
-                return issue
+                return issue.message
         items = list(candidates.items())
         for position, (index, unit) in enumerate(items):
-            fw, fh = self._object_footprint(unit.type_id)
+            fw, fh = checker.footprint(unit.type_id)
             rect = (unit.x, unit.y, fw, fh)
             for other_index, other in items[position + 1:]:
                 issue = hall_mine_clearance_issue(unit.type_id, unit.x, unit.y, other.type_id, other.x, other.y)
                 if issue:
                     return issue
-                ow, oh = self._object_footprint(other.type_id)
+                ow, oh = checker.footprint(other.type_id)
                 if self._rectangles_overlap(rect, (other.x, other.y, ow, oh)):
                     return f"Selected objects #{index} and #{other_index} would overlap."
         return None
@@ -6121,16 +6282,17 @@ class PUDStudio(tk.Tk):
 
     def refresh_all_dependent_views(self):
         try:
+            self.refresh_validation()
+            self._clear_tile_locator()
             self._reset_terrain_selection()
             self._refresh_metadata_form()
+            self.refresh_units_tree(preserve_selection=False)
             self.refresh_map_render()
             self.refresh_palette()
             self.refresh_object_palette()
-            self.refresh_units_tree()
             self.refresh_udta_editor()
             self.refresh_ugrd_editor()
             self.refresh_players_tree()
-            self.refresh_validation()
             self.refresh_map_stats()
         except Exception as exc:
             self.status_var.set(f"Chunk edit applied, but dependent view refresh failed: {exc}")
@@ -6208,8 +6370,13 @@ class PUDStudio(tk.Tk):
         if not self.pud:
             return
         path = filedialog.asksaveasfilename(defaultextension=".json", filetypes=(("JSON", "*.json"),))
-        if path:
-            Path(path).write_text(json.dumps(self.pud.analysis_summary(self.unit_names), indent=2), encoding="utf-8")
+        if not path:
+            return
+        try:
+            summary = self.pud.analysis_summary(self.unit_names)
+            Path(path).write_text(json.dumps(summary, indent=2), encoding="utf-8")
+        except (PUDFormatError, OSError) as exc:
+            messagebox.showerror("Export failed", str(exc), parent=self)
 
     # ------------------------------------------------------------------
     # Tools
@@ -7135,25 +7302,20 @@ class PUDStudio(tk.Tk):
         ).grid(row=5, column=0, columnspan=2, sticky="w", pady=(8, 10))
         ttk.Label(frame, textvariable=status_var, wraplength=520, justify="left").grid(row=6, column=0, columnspan=2, sticky="w", pady=8)
 
-        def indices():
+        def indices(unit_count):
             if scope_var.get() == "Current selection":
-                return sorted(index for index in self.selected_unit_indices if 0 <= index < len(self.pud.units))
-            return list(range(len(self.pud.units)))
+                return sorted(index for index in self.selected_unit_indices if 0 <= index < unit_count)
+            return range(unit_count)
 
-        def with_checks(callback):
-            old_overlap = self.prevent_overlap_var.get()
-            old_terrain = self.check_terrain_var.get()
-            self.prevent_overlap_var.set(overlap_var.get())
-            self.check_terrain_var.set(terrain_var.get())
-            try:
-                return callback()
-            finally:
-                self.prevent_overlap_var.set(old_overlap)
-                self.check_terrain_var.set(old_terrain)
+        def repair_checker(units):
+            return PlacementChecker(
+                self.pud, self.unit_names, units=units,
+                check_overlap=overlap_var.get(), check_terrain=terrain_var.get(),
+            )
 
         def scan():
-            problems = with_checks(lambda: [(i, self._placement_issue(u, ignore_index=i)) for i, u in enumerate(self.pud.units) if i in set(indices())])
-            problems = [(i, issue) for i, issue in problems if issue]
+            units = self.pud.units
+            problems = repair_checker(units).findings(indices(len(units)))
             status_var.set(f"Found {len(problems):,} object(s) with placement problems in the selected scope.")
             return problems
 
@@ -7166,55 +7328,45 @@ class PUDStudio(tk.Tk):
             if not 1 <= radius <= 256:
                 messagebox.showerror("Invalid radius", "Search radius must be from 1 to 256.", parent=dialog)
                 return
-            target_indices = set(indices())
-            original_units = list(self.pud.units)
-
-            def perform():
-                working = list(original_units)
-                moved = 0
-                unresolved: list[int] = []
-                self.pud.units = working
-                for index in sorted(target_indices):
-                    if not 0 <= index < len(working):
-                        continue
-                    unit = working[index]
-                    if self._placement_issue(unit, ignore_index=index) is None:
-                        continue
-                    candidate = nearest_legal_position(
-                        unit,
-                        lambda value, idx=index: self._placement_issue(value, ignore_index=idx),
-                        radius=radius,
-                    )
-                    if candidate is None:
-                        unresolved.append(index)
-                        continue
-                    working[index] = candidate
-                    self.pud.units = working
-                    moved += 1
-                return working, moved, unresolved
-
-            # Restore immediately after the dry mutation, then commit once under Undo.
-            try:
-                working, moved, unresolved = with_checks(perform)
-            finally:
-                self.pud.units = original_units
+            working = self.pud.units
+            original_count = len(working)
+            checker = repair_checker(working)
+            if checker.dimensions is None:
+                status_var.set("Placement repair requires supported map dimensions.")
+                return
+            moved = 0
+            unresolved: set[int] = set()
+            for index in indices(original_count):
+                unit = working[index]
+                if checker.issue_for(unit, ignore_index=index) is None:
+                    continue
+                candidate = nearest_legal_position(
+                    unit, lambda value: checker.issue_for(value, ignore_index=index), radius=radius,
+                )
+                if candidate is None:
+                    unresolved.add(index)
+                    continue
+                working[index] = candidate
+                moved += 1
             if not moved and not unresolved:
                 status_var.set("No matching object placement problems were found.")
                 return
-            self.push_undo()
-            if delete_var.get() and unresolved:
-                remove = set(unresolved)
-                working = [unit for index, unit in enumerate(working) if index not in remove]
-            self.pud.units = working
-            self.selected_unit_indices.clear()
-            self.selected_unit_index = None
-            self.mark_dirty()
-            self.refresh_units_tree()
-            self.refresh_map_render()
-            self.refresh_map_stats()
-            self.refresh_validation()
             deleted = len(unresolved) if delete_var.get() else 0
-            remaining = 0 if delete_var.get() else len(unresolved)
+            if moved or deleted:
+                if deleted:
+                    working = [unit for index, unit in enumerate(working) if index not in unresolved]
+                unit_data = self.pud.require_chunk("UNIT").data
+                trailing = bytes(unit_data[original_count * UnitRecord.STRUCT.size:])
+                self.push_undo()
+                self.pud.set_chunk("UNIT", b"".join(unit.to_bytes() for unit in working) + trailing)
+                self.selected_unit_indices.clear()
+                self.selected_unit_index = None
+                self.mark_dirty()
+                self.refresh_units_tree()
+                self.refresh_map_render()
+                self.refresh_map_stats()
+                self.refresh_validation()
+            remaining = len(unresolved) - deleted
             message = f"Moved {moved:,} object(s) to legal tiles; deleted {deleted:,}; unresolved {remaining:,}."
             status_var.set(message)
             self.status_var.set(message)
@@ -7542,87 +7694,115 @@ class PUDStudio(tk.Tk):
             variable.trace_add("write", update_count)
         update_count()
 
-    def _build_map_audit_text(self) -> str:
+    def _audit_grid_complete(self, tag: str, dimensions: tuple[int, int]) -> bool:
+        chunk = self.pud.get_chunk(tag)
+        width, height = dimensions
+        return chunk is not None and len(chunk.data) >= width * height * 2
+
+    def _collect_placement_findings(self) -> list[PlacementFinding]:
+        if not self.pud:
+            return []
+        checker = PlacementChecker(self.pud, self.unit_names)
+        dimensions = checker.dimensions
+        if dimensions is None:
+            raise PUDFormatError("Placement checks require supported map dimensions.")
+        checker.check_terrain = self._audit_grid_complete("REGM", dimensions)
+        return checker.findings()
+
+    def _build_map_audit_text(self, findings: list[PlacementFinding] | None = None) -> str:
         if not self.pud:
             return "No map is open."
-        width, height = self.pud.dimensions
-        materials = material_grid(self.pud.terrain, self.atlas)
-        terrain_counts = Counter(materials)
-        regions = connected_region_sizes(materials, width, height)
-        totals = resource_totals(self.pud.units)
-        owner_counts = Counter(unit.owner for unit in self.pud.units)
-        type_counts = Counter(unit.type_id for unit in self.pud.units)
-        start_counts = Counter(unit.owner for unit in self.pud.units if unit.type_id in (0x5E, 0x5F))
-        invalid: list[tuple[int, str]] = []
-        for index, unit in enumerate(self.pud.units):
-            issue = self._placement_issue(unit, ignore_index=index)
-            if issue:
-                invalid.append((index, issue))
-        walkable = sum(terrain_counts.get(name, 0) for name in ("light_ground", "dark_ground"))
-        water = sum(terrain_counts.get(name, 0) for name in ("light_water", "dark_water"))
-        blocked = sum(terrain_counts.get(name, 0) for name in ("forest", "mountains", "human_wall", "orc_wall"))
-        largest_region = regions[0] if regions else 0
-        connectivity_percent = (100.0 * largest_region / walkable) if walkable else 0.0
-        fairness = start_fairness_metrics(self.pud.units, materials, width, height)
-        gold_spread = fairness_spread(fairness, "nearest_gold")
-        forest_spread = fairness_spread(fairness, "forest_tiles")
-        build_spread = fairness_spread(fairness, "buildable_tiles")
+        dimensions = PlacementChecker(self.pud, self.unit_names).dimensions
+        units = self.pud.units
+        totals = resource_totals(units)
+        owner_counts = Counter(unit.owner for unit in units)
+        type_counts = Counter(unit.type_id for unit in units)
+        start_counts = Counter(unit.owner for unit in units if unit.type_id in (0x5E, 0x5F))
+        if findings is None:
+            findings = self._collect_placement_findings() if dimensions is not None else []
         lines = [
-            "PUD STUDIO BETA 0.28 — MAP AUDIT",
+            f"PUD STUDIO {APP_VERSION} — MAP AUDIT",
             "=" * 54,
             f"Description: {self.pud.description}",
-            f"Dimensions: {width} x {height} ({width * height:,} cells)",
-            f"Units / buildings: {len(self.pud.units):,}",
-            f"Unique tile IDs: {len(set(self.pud.terrain)):,}",
-            "",
-            "TERRAIN MATERIALS",
         ]
-        for name, count in sorted(terrain_counts.items(), key=lambda item: (-item[1], item[0])):
-            lines.append(f"  {name:18s} {count:8,d}  {100.0 * count / max(1, width * height):6.2f}%")
+        if dimensions is not None:
+            width, height = dimensions
+            lines.append(f"Dimensions: {width} x {height} ({width * height:,} cells)")
+        else:
+            lines.append("Map dimensions are unavailable or outside the supported range.")
+        lines.append(f"Units / buildings: {len(units):,}")
+
+        materials = None
+        if dimensions is not None and self._audit_grid_complete("MTXM", dimensions):
+            terrain = self.pud.terrain
+            materials = material_grid(terrain, self.atlas)
+            terrain_counts = Counter(materials)
+            regions = connected_region_sizes(materials, width, height)
+            walkable = sum(terrain_counts.get(name, 0) for name in ("light_ground", "dark_ground"))
+            water = sum(terrain_counts.get(name, 0) for name in ("light_water", "dark_water"))
+            blocked = sum(terrain_counts.get(name, 0) for name in ("forest", "mountains", "human_wall", "orc_wall"))
+            largest_region = regions[0] if regions else 0
+            connectivity_percent = 100.0 * largest_region / walkable if walkable else 0.0
+            lines.extend([f"Unique tile IDs: {len(set(terrain)):,}", "", "TERRAIN MATERIALS"])
+            for name, count in sorted(terrain_counts.items(), key=lambda item: (-item[1], item[0])):
+                lines.append(f"  {name:18s} {count:8,d}  {100.0 * count / (width * height):6.2f}%")
+            lines.extend([
+                "",
+                "PLAYABILITY",
+                f"  Walkable ground cells: {walkable:,}",
+                f"  Water cells: {water:,}",
+                f"  Blocking feature cells: {blocked:,}",
+                f"  Walkable regions: {len(regions):,}",
+                f"  Largest walkable region: {largest_region:,} cells ({connectivity_percent:.1f}% of walkable ground)",
+                f"  Five largest regions: {', '.join(str(value) for value in regions[:5]) or 'none'}",
+            ])
+        else:
+            lines.extend(["", "TERRAIN MATERIALS", "  Terrain analysis requires supported dimensions and a complete MTXM layer."])
         lines.extend([
-            "",
-            "PLAYABILITY",
-            f"  Walkable ground cells: {walkable:,}",
-            f"  Water cells: {water:,}",
-            f"  Blocking feature cells: {blocked:,}",
-            f"  Walkable connected regions: {len(regions):,}",
-            f"  Largest walkable region: {largest_region:,} cells ({connectivity_percent:.1f}% of walkable ground)",
-            f"  Five largest regions: {', '.join(str(value) for value in regions[:5]) or 'none'}",
             "",
             "RESOURCES",
             f"  Resource nodes: {totals['resource_nodes']:,}",
             f"  Total gold: {totals['gold']:,}",
             f"  Total oil: {totals['oil']:,}",
-            "",
-            "START FAIRNESS",
-            f"  Start records analyzed: {len(fairness):,}",
-            f"  Nearest-gold distance range: {gold_spread[0]:.2f} to {gold_spread[1]:.2f} (spread {gold_spread[2]:.2f})",
-            f"  Nearby forest range: {forest_spread[0]:.0f} to {forest_spread[1]:.0f} tiles (spread {forest_spread[2]:.0f})",
-            f"  Nearby buildable range: {build_spread[0]:.0f} to {build_spread[1]:.0f} tiles (spread {build_spread[2]:.0f})",
         ])
-        for row in fairness:
-            oil_text = "none" if float(row["nearest_oil"]) < 0 else f"{float(row['nearest_oil']):.2f}"
-            gold_text = "none" if float(row["nearest_gold"]) < 0 else f"{float(row['nearest_gold']):.2f}"
-            lines.append(
-                f"  P{int(row['owner']):02d} start ({int(row['x'])},{int(row['y'])})  "
-                f"goldDist={gold_text} oilDist={oil_text} localGold={int(row['local_gold']):,} "
-                f"forest={int(row['forest_tiles'])} buildable={int(row['buildable_tiles'])} water={int(row['water_tiles'])}"
-            )
-        lines.extend([
-            "",
-            "OBJECTS BY OWNER",
-        ])
+        if materials is not None:
+            fairness = start_fairness_metrics(units, materials, width, height)
+            gold_spread = fairness_spread(fairness, "nearest_gold")
+            forest_spread = fairness_spread(fairness, "forest_tiles")
+            build_spread = fairness_spread(fairness, "buildable_tiles")
+            lines.extend([
+                "",
+                "START FAIRNESS",
+                f"  Start records analyzed: {len(fairness):,}",
+                f"  Nearest-gold distance range: {gold_spread[0]:.2f} to {gold_spread[1]:.2f} (spread {gold_spread[2]:.2f})",
+                f"  Nearby forest range: {forest_spread[0]:.0f} to {forest_spread[1]:.0f} tiles (spread {forest_spread[2]:.0f})",
+                f"  Nearby buildable range: {build_spread[0]:.0f} to {build_spread[1]:.0f} tiles (spread {build_spread[2]:.0f})",
+            ])
+            for row in fairness:
+                oil_text = "none" if float(row["nearest_oil"]) < 0 else f"{row['nearest_oil']:.2f}"
+                gold_text = "none" if float(row["nearest_gold"]) < 0 else f"{row['nearest_gold']:.2f}"
+                lines.append(
+                    f"  P{int(row['owner']):02d} start ({int(row['x'])},{int(row['y'])})  "
+                    f"goldDist={gold_text} oilDist={oil_text} localGold={int(row['local_gold']):,} "
+                    f"forest={int(row['forest_tiles'])} buildable={int(row['buildable_tiles'])} water={int(row['water_tiles'])}"
+                )
+        lines.extend(["", "OBJECTS BY OWNER"])
         for owner, count in sorted(owner_counts.items()):
             lines.append(f"  Player {owner:2d}: {count:5,d} objects; {start_counts.get(owner, 0)} start location(s)")
         lines.extend(["", "MOST COMMON OBJECT TYPES"])
         for type_id, count in type_counts.most_common(20):
             lines.append(f"  0x{type_id:02X}  {count:5,d}  {self.unit_names.get(type_id, 'Unknown / reserved')}")
-        lines.extend(["", "PLACEMENT CHECKS", f"  Objects with a detected issue: {len(invalid):,}"])
-        for index, issue in invalid[:50]:
-            unit = self.pud.units[index]
-            lines.append(f"  #{index} 0x{unit.type_id:02X} at ({unit.x},{unit.y}): {issue}")
-        if len(invalid) > 50:
-            lines.append(f"  ... {len(invalid) - 50:,} additional issue(s) omitted")
+        lines.extend(["", "PLACEMENT CHECKS"])
+        if dimensions is None:
+            lines.append("  Placement checks require supported map dimensions.")
+        else:
+            udta = self.pud.get_chunk("UDTA")
+            if not self._audit_grid_complete("REGM", dimensions) or udta is None or len(udta.data) != UDTAData.SIZE:
+                lines.append("  Land / water checks require complete REGM and UDTA layers.")
+            lines.append(f"  Objects with a detected issue: {len(findings):,}")
+            for finding in findings:
+                unit = finding.unit
+                lines.append(f"  #{finding.unit_index} 0x{unit.type_id:02X} at ({unit.x},{unit.y}): {finding.message}")
         lines.extend([
             "",
             "STRUCTURAL VALIDATION",
@@ -7633,46 +7813,253 @@ class PUDStudio(tk.Tk):
     def map_audit_dialog(self):
         if not self.pud:
             return
+        existing = getattr(self, "_map_audit_window", None)
+        if existing is not None:
+            dialog, refresh_report = existing
+            if dialog.winfo_exists():
+                dialog.deiconify()
+                dialog.lift()
+                refresh_report()
+                return
+
         dialog = self._create_dialog(self)
         dialog.title("Map Audit Report")
         dialog.geometry("1000x780")
         dialog.minsize(760, 560)
         toolbar = ttk.Frame(dialog)
         toolbar.pack(fill="x", padx=8, pady=8)
-        body = ttk.Frame(dialog)
-        body.pack(fill="both", expand=True, padx=8, pady=(0, 8))
-        text = tk.Text(body, wrap="none", font=("Consolas", 10))
-        vbar = ttk.Scrollbar(body, orient="vertical", command=text.yview)
-        hbar = ttk.Scrollbar(body, orient="horizontal", command=text.xview)
+        tabs = ttk.Notebook(dialog)
+        tabs.pack(fill="both", expand=True, padx=8, pady=(0, 8))
+        issues_tab = ttk.Frame(tabs)
+        report_tab = ttk.Frame(tabs)
+        tabs.add(issues_tab, text="Placement Issues")
+        tabs.add(report_tab, text="Full Report")
+
+        filters = ttk.Frame(issues_tab, padding=(6, 7))
+        filters.pack(fill="x")
+        search_var = tk.StringVar(master=dialog)
+        category_var = tk.StringVar(master=dialog, value="All categories")
+        ttk.Label(filters, text="Search").pack(side="left", padx=(0, 5))
+        ttk.Entry(filters, textvariable=search_var, width=27).pack(side="left", padx=(0, 12))
+        ttk.Label(filters, text="Category").pack(side="left", padx=(0, 5))
+        category_filter = ttk.Combobox(
+            filters, textvariable=category_var, width=20, state="readonly",
+        )
+        category_filter.pack(side="left")
+
+        issue_footer = ttk.Frame(issues_tab, padding=(6, 6))
+        issue_footer.pack(side="bottom", fill="x")
+        issue_detail_var = tk.StringVar(master=dialog)
+        ttk.Label(
+            issue_footer, textvariable=issue_detail_var, wraplength=520, justify="left", anchor="w",
+        ).pack(side="left", expand=True, fill="x", padx=(0, 6))
+
+        issue_list = ttk.Frame(issues_tab)
+        issue_list.pack(fill="both", expand=True, padx=6)
+        columns = {
+            "record": ("Record", 67, False),
+            "object": ("Object", 158, False),
+            "player": ("Player", 67, False),
+            "tile": ("Tile", 90, False),
+            "category": ("Category", 115, False),
+            "issue": ("Issue", 360, True),
+        }
+        tree = ttk.Treeview(issue_list, columns=tuple(columns), show="headings", selectmode="browse")
+        issue_vbar = ttk.Scrollbar(issue_list, orient="vertical", command=tree.yview)
+        issue_hbar = ttk.Scrollbar(issue_list, orient="horizontal", command=tree.xview)
+        tree.configure(yscrollcommand=issue_vbar.set, xscrollcommand=issue_hbar.set)
+        tree.grid(row=0, column=0, sticky="nsew")
+        issue_vbar.grid(row=0, column=1, sticky="ns")
+        issue_hbar.grid(row=1, column=0, sticky="ew")
+        issue_list.rowconfigure(0, weight=1)
+        issue_list.columnconfigure(0, weight=1)
+
+        text = tk.Text(report_tab, wrap="none", font=("Consolas", 10), state="disabled")
+        vbar = ttk.Scrollbar(report_tab, orient="vertical", command=text.yview)
+        hbar = ttk.Scrollbar(report_tab, orient="horizontal", command=text.xview)
         text.configure(yscrollcommand=vbar.set, xscrollcommand=hbar.set)
         text.grid(row=0, column=0, sticky="nsew")
         vbar.grid(row=0, column=1, sticky="ns")
         hbar.grid(row=1, column=0, sticky="ew")
-        body.rowconfigure(0, weight=1)
-        body.columnconfigure(0, weight=1)
+        report_tab.rowconfigure(0, weight=1)
+        report_tab.columnconfigure(0, weight=1)
+
+        status_var = tk.StringVar(master=dialog)
+        ttk.Label(dialog, textvariable=status_var, style="Status.TLabel", anchor="w").pack(fill="x")
+        findings = {}
+        scanned_map = None
+        scanned_bytes = None
+        full_report = ""
+        scan_error = ""
+        report_error = ""
+        sort_column = "record"
+        sort_reverse = False
+
+        def object_label(finding):
+            unit = finding.unit
+            return self.unit_names.get(unit.type_id, f"Type 0x{unit.type_id:02X}")
+
+        sort_keys = {
+            "record": lambda item: item.unit_index,
+            "object": lambda item: object_label(item).casefold(),
+            "player": lambda item: item.unit.owner,
+            "tile": lambda item: (item.unit.x, item.unit.y),
+            "category": lambda item: item.rule.casefold(),
+            "issue": lambda item: item.message.casefold(),
+        }
+
+        def selected_finding():
+            selected = tree.selection()
+            return findings.get(selected[0]) if selected else None
+
+        def update_selection(_event=None):
+            finding = selected_finding()
+            show_button.state(["!disabled"] if finding else ["disabled"])
+            issue_detail_var.set(finding.message if finding else "")
+
+        def update_rows(*_args):
+            selection = tree.selection()
+            tree.delete(*tree.get_children())
+            category = category_var.get()
+            terms = search_var.get().casefold().split()
+            visible = 0
+            for finding in sorted(findings.values(), key=sort_keys[sort_column], reverse=sort_reverse):
+                if category != "All categories" and category != finding.rule:
+                    continue
+                unit = finding.unit
+                values = (
+                    f"#{finding.unit_index}", object_label(finding),
+                    f"P{unit.owner + 1}", f"{unit.x}, {unit.y}", finding.rule, finding.message,
+                )
+                if terms:
+                    searchable = " ".join((*values, f"0x{unit.type_id:02X}", f"{unit.x},{unit.y}")).casefold()
+                    if not all(term in searchable for term in terms):
+                        continue
+                tree.insert("", "end", iid=str(finding.unit_index), values=values)
+                visible += 1
+            if selection and tree.exists(selection[0]):
+                tree.selection_set(selection[0])
+                tree.see(selection[0])
+            update_selection()
+            if scan_error or report_error:
+                status_var.set(scan_error or report_error)
+            elif findings:
+                status_var.set(f"Showing {visible:,} of {len(findings):,} placement issues.")
+            else:
+                status_var.set("No placement issues found.")
+
+        def set_sort(column):
+            nonlocal sort_column, sort_reverse
+            tree.heading(sort_column, text=columns[sort_column][0])
+            sort_reverse = column == sort_column and not sort_reverse
+            sort_column = column
+            direction = "↓" if sort_reverse else "↑"
+            tree.heading(column, text=f"{columns[column][0]} {direction}")
+            update_rows()
+
+        for column, (label, width, stretch) in columns.items():
+            tree.heading(column, text=label, command=lambda key=column: set_sort(key))
+            tree.column(
+                column, width=width, minwidth=width if not stretch else 200, stretch=stretch,
+                anchor="center" if column in {"record", "player", "tile"} else "w",
+            )
+        tree.heading("record", text="Record ↑")
+
+        def show_on_map(_event=None):
+            finding = selected_finding()
+            if not finding:
+                return "break"
+            if self.pud is not scanned_map or self.pud.to_bytes() != scanned_bytes:
+                status_var.set("The map changed. Refresh the audit before opening a finding.")
+                return "break"
+            dialog.withdraw()
+            self.focus_map_object(finding.unit_index)
+            return "break"
+
+        def open_clicked_finding(event):
+            row = tree.identify_row(event.y)
+            if row and tree.identify_region(event.x, event.y) == "cell":
+                tree.selection_set(row)
+                return show_on_map()
+
+        show_button = ttk.Button(issue_footer, text="Show on Map", command=show_on_map)
+        show_button.pack(side="right")
+        tree.bind("<<TreeviewSelect>>", update_selection)
+        tree.bind("<Return>", show_on_map)
+        tree.bind("<Double-Button-1>", open_clicked_finding)
+        search_var.trace_add("write", update_rows)
+        category_filter.bind("<<ComboboxSelected>>", update_rows)
 
         def refresh_report():
-            report = self._build_map_audit_text()
+            nonlocal scanned_map, scanned_bytes, full_report, scan_error, report_error
+            previous_map, previous_bytes = scanned_map, scanned_bytes
+            scanned_map = self.pud
+            scanned_bytes = None
+            findings.clear()
+            scan_error = report_error = ""
+            try:
+                if scanned_map is None:
+                    raise PUDFormatError("No map is open.")
+                findings.update(
+                    (str(finding.unit_index), finding)
+                    for finding in self._collect_placement_findings()
+                )
+                scanned_bytes = scanned_map.to_bytes()
+            except (ValueError, struct.error) as exc:
+                findings.clear()
+                scan_error = f"Could not check placements. {exc}"
+            if scanned_map is not previous_map or scanned_bytes != previous_bytes:
+                tree.selection_remove(*tree.selection())
+            try:
+                full_report = self._build_map_audit_text(findings=list(findings.values()))
+            except (ValueError, struct.error) as exc:
+                full_report = ""
+                report_error = f"Could not build the full report. {exc}"
+
+            categories = ("All categories", *sorted({finding.rule for finding in findings.values()}))
+            category_filter.configure(values=categories)
+            if category_var.get() not in categories:
+                category_var.set(categories[0])
             text.configure(state="normal")
             text.delete("1.0", "end")
-            text.insert("1.0", report)
+            text.insert("1.0", full_report or report_error)
             text.configure(state="disabled")
+            state = ["!disabled"] if full_report else ["disabled"]
+            copy_button.state(state)
+            save_button.state(state)
+            update_rows()
 
         def copy_report():
             self.clipboard_clear()
-            self.clipboard_append(text.get("1.0", "end-1c"))
+            self.clipboard_append(full_report)
+            status_var.set("Copied the full report.")
 
         def save_report():
             path = filedialog.asksaveasfilename(
                 parent=dialog, defaultextension=".txt", filetypes=(("Text report", "*.txt"), ("All files", "*.*"))
             )
             if path:
-                Path(path).write_text(text.get("1.0", "end-1c"), encoding="utf-8")
+                try:
+                    Path(path).write_text(full_report, encoding="utf-8")
+                except OSError as exc:
+                    messagebox.showerror("Could not save report", str(exc), parent=dialog)
+                else:
+                    status_var.set(f"Saved {Path(path).name}.")
+
+        def close_dialog(_event=None):
+            self._map_audit_window = None
+            dialog.destroy()
+            return "break"
 
         ttk.Button(toolbar, text="Refresh", command=refresh_report).pack(side="left", padx=4)
-        ttk.Button(toolbar, text="Copy", command=copy_report).pack(side="left", padx=4)
-        ttk.Button(toolbar, text="Save Report", command=save_report).pack(side="left", padx=4)
-        ttk.Button(toolbar, text="Close", command=dialog.destroy).pack(side="right", padx=4)
+        copy_button = ttk.Button(toolbar, text="Copy Report", command=copy_report)
+        copy_button.pack(side="left", padx=4)
+        save_button = ttk.Button(toolbar, text="Save Report", command=save_report)
+        save_button.pack(side="left", padx=4)
+        ttk.Button(toolbar, text="Close", command=close_dialog).pack(side="right", padx=4)
+        dialog.protocol("WM_DELETE_WINDOW", close_dialog)
+        dialog.bind("<Escape>", close_dialog)
+        self._map_audit_window = (dialog, refresh_report)
         refresh_report()
 
     def repair_tree_rock_flags(self):

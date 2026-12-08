@@ -125,6 +125,8 @@ While painting, the live HUD can show the cursor coordinates, MTXM tile ID, SQM 
 
 Drag to paint a continuous stroke. One Undo reverses the whole stroke. Use **Fit Map** beside the zoom selector to see the full map, or drag with the middle mouse button to pan.
 
+Press **Ctrl+L** to go to a tile by its zero-based X and Y coordinates. The editor marks the tile at your current zoom.
+
 ### Copy a terrain region
 
 1. Choose **Select Region** under **Terrain Region** and drag over the tiles to copy.
@@ -148,7 +150,7 @@ To edit existing objects:
 - Drag selected objects to move them.
 - Use multi-select for groups.
 - Copy/paste, duplicate, or delete selected objects.
-- Use the **Object List** tab to locate and inspect objects numerically.
+- In **Object List**, search by name or type ID and filter by owner. Use **Edit Objects on Map** to go to the selected record. Selecting an object on the map reveals its row if a filter would hide it.
 
 Placement checks cover map bounds, overlap, and land or water requirements. Town Hall-class buildings and gold mines need at least three clear tiles between their footprints. Flying units and ships start on even columns and rows, while oil patches start on odd columns and rows. Use **Tools → Map Audit Report** to find these placement problems on an existing map.
 
@@ -197,6 +199,8 @@ Validation and audit tools can help find problems such as:
 - Data that may need repair
 
 Fix important validation problems before distributing the map.
+
+Use **Map Audit** or **Shift+F5** to review placement issues. Search or filter the list by issue type, then select a row and choose **Show on Map** to locate the object. Records with coordinates outside the map open in **Object List**. Refresh the audit after editing to review the current map. The **Full Report** tab includes terrain, resources, start fairness, and structural checks and can be copied or saved as text.
 
 ## 7. Save and test in Warcraft II
 
@@ -343,7 +347,9 @@ Always test the finished map with the exact Warcraft II version/mod/runtime your
 | `Ctrl+1` | Terrain mode |
 | `Ctrl+2` | Units & Buildings mode |
 | `Ctrl+G` | Generate World |
+| `Ctrl+L` | Go to a tile by X and Y coordinates |
 | `F5` | Open the updated validation report |
+| `Shift+F5` | Open Map Audit |
 | `Ctrl + Mouse Wheel` | Zoom around the pointer |
 | `Shift + Mouse Wheel` | Horizontal pan |
 | `Middle Mouse Drag` | Pan the map |
