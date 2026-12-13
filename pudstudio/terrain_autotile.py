@@ -363,6 +363,8 @@ def _thin_solid_dark_coast(
 def repair_water_ground_bands(
     lattice: list[list[str]],
     locked: Optional[set[tuple[int, int]]] = None,
+    *,
+    compact: bool = False,
 ) -> set[tuple[int, int]]:
     """Rebuild a contour-following water-to-ground shoreline chain.
 
@@ -408,6 +410,12 @@ def repair_water_ground_bands(
         )
     else:
         return set()
+
+    if compact:
+        # Preserve the water shelf and two light-mud nodes, but avoid the
+        # oversized beach created by the third repeated light-coast node.
+        last_coast = len(shore_path) - 1 - shore_path[::-1].index("light_coast")
+        shore_path = shore_path[:last_coast] + shore_path[last_coast + 1:]
 
     max_cost = (len(shore_path) - 1) * 14
     distances = _octile_distances(water_core, width, height, max_cost=max_cost)

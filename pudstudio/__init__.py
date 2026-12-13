@@ -1,4 +1,4 @@
-__version__ = "0.41"
+__version__ = "0.42"
 
 from .game_assets import GameAssetError, GameAssetManager, GameTileset
 from .pud_core import PUDFile, PUDFormatError, RESOURCE_STEP, UDTAData, UGRDData, UnitRecord, ValidationIssue

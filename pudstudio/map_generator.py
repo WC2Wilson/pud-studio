@@ -6,7 +6,7 @@ import random
 from typing import Callable, Iterable, Optional
 
 from .pud_core import MAX_MAP_DIMENSION, MIN_MAP_DIMENSION, UnitRecord
-from .game_assets import MASK_TO_SHAPE, PAIR_TO_TRANSITION, TRANSITION_PAIRS
+from .game_assets import GameTileset, MASK_TO_SHAPE, PAIR_TO_TRANSITION, TRANSITION_PAIRS
 from .map_tools import (
     GOLD_MINE_TYPE,
     OIL_PATCH_TYPE,
@@ -89,6 +89,7 @@ class MapGenerationOptions:
     world_realism: int = 85
     biome_cohesion: int = 82
     natural_clearings: int = 3
+    compact_shores: bool = True
 
 
 @dataclass(frozen=True)
@@ -598,6 +599,31 @@ class ProceduralMapGenerator:
             return True
         reachable = self._reachable_land(starts[0])
         return all(self._index(*start) in reachable for start in starts[1:])
+
+    def _final_tile_connectivity(self, terrain: list[int], starts: list[tuple[int, int]]) -> bool:
+        # Audit the emitted MTXM, not the pre-autotile center grid. A forest
+        # edge can make an otherwise green-looking square unwalkable.
+        from collections import deque
+        if not starts:
+            return True
+        walkable = {i for i, t in enumerate(terrain)
+                    if GameTileset.movement_values_for_tile(t)[0] == 0x0001}
+        targets = {self._index(*p) for p in starts if self._inside(*p)}
+        if len(targets) != len(set(starts)) or not targets <= walkable:
+            return False
+        root = self._index(*starts[0])
+        seen = {root}
+        queue = deque([root])
+        while queue and not targets <= seen:
+            i = queue.popleft()
+            x, y = i % self.width, i // self.width
+            for nx, ny in ((x-1,y),(x+1,y),(x,y-1),(x,y+1)):
+                if self._inside(nx,ny):
+                    n = self._index(nx,ny)
+                    if n in walkable and n not in seen:
+                        seen.add(n)
+                        queue.append(n)
+        return targets <= seen
 
     def _reserve_land_route_network(self, starts: list[tuple[int, int]]) -> None:
         """Reserve a real walkable route tree between every connected start.
@@ -1737,8 +1763,10 @@ class ProceduralMapGenerator:
         self,
         starts: list[tuple[int, int]],
         player_mines: list[list[UnitRecord]],
+        connected: bool | None = None,
     ) -> tuple[float, tuple[tuple[int, int, int], ...], tuple[str, ...]]:
-        connected = self._all_starts_connected(starts)
+        if connected is None:
+            connected = self._all_starts_connected(starts)
         metrics: list[tuple[int, int, int]] = []
         for player, start in enumerate(starts):
             mines = player_mines[player] if player < len(player_mines) else []
@@ -1995,7 +2023,7 @@ class ProceduralMapGenerator:
     def _fallback_tile_for_corners(self, corners: tuple[str, str, str, str]) -> int:
         unique = set(corners)
         if len(unique) == 1:
-            return self.FALLBACK_TILES.get(corners[0], 0x50)
+            return self.FALLBACK_TILES.get("light_coast" if corners[0] == "dark_coast" else corners[0], 0x50)
         if len(unique) == 2:
             group = PAIR_TO_TRANSITION.get(frozenset(unique))
             if group is not None:
@@ -2007,8 +2035,8 @@ class ProceduralMapGenerator:
                 shape = MASK_TO_SHAPE.get(mask)
                 if shape is not None:
                     return (group << 8) | (shape << 4)
-        dominant = max(unique, key=corners.count)
-        return self.FALLBACK_TILES.get(dominant, 0x50)
+        dominant = max(sorted(unique), key=corners.count)
+        return self.FALLBACK_TILES.get("light_coast" if dominant == "dark_coast" else dominant, 0x50)
 
     def _terrain(self) -> list[int]:
         lattice = lattice_from_material_grid(self.grid, self.width, self.height, self.options.base_material)
@@ -2016,27 +2044,40 @@ class ProceduralMapGenerator:
         # The center-cell normalization alone cannot see partial/half-water tile
         # artwork. Rebuild and lock the complete shoreline chain on the corner
         # lattice before choosing tile IDs so dark mud never touches half-water.
-        repair_water_ground_bands(lattice)
+        repair_water_ground_bands(lattice, compact=self.options.compact_shores)
         result: list[int] = []
         for y in range(self.height):
             for x in range(self.width):
                 corners = (lattice[y][x], lattice[y][x + 1], lattice[y + 1][x], lattice[y + 1][x + 1])
+                # Stock PUDs connect group 0x02 water edges directly to
+                # light mud (0x0030) or group 0x05 grass edges. The dark
+                # intermediate is needed for the water-edge mask, not as
+                # a second visible mud band. Keep that mask intact.
+                if set(corners) <= COAST_MATERIALS:
+                    corners = ("light_coast",) * 4
                 if self.atlas is None:
-                    result.append(self._fallback_tile_for_corners(corners))
+                    tile = self._fallback_tile_for_corners(corners)
                 else:
-                    result.append(self.atlas.choose_tile_for_corners(
+                    tile = self.atlas.choose_tile_for_corners(
                         corners, x, y, randomize=self.options.natural_tile_variants
-                    ))
+                    )
+                if 0x40 <= tile <= 0x4F or tile >> 8 == 3:
+                    tile = self.atlas.choose_solid("light_coast", x, y, False) if self.atlas else 0x30
+                result.append(tile)
         return result
 
-    def generate(self) -> MapGenerationResult:
+    def generate(self, progress: Optional[Callable[[int, int], None]] = None) -> MapGenerationResult:
         attempts = max(1, min(12, int(self.options.quality_attempts)))
         if attempts == 1:
+            if progress:
+                progress(1, 1)
             return self._generate_once()
         best: Optional[MapGenerationResult] = None
         best_attempt = 0
         source_seed = int(self.options.seed)
         for attempt in range(attempts):
+            if progress:
+                progress(attempt + 1, attempts)
             derived_seed = source_seed if attempt == 0 else (
                 source_seed + 0x9E3779B1 * attempt + 0x85EBCA6B
             ) & 0x7FFFFFFF
@@ -2156,7 +2197,8 @@ class ProceduralMapGenerator:
         self._reserve_land_route_network(starts)
         self._ensure_starting_forests(starts)
         terrain = self._terrain()
-        score, player_metrics, warnings = self._evaluate_quality(starts, player_mines)
+        connected = self._final_tile_connectivity(terrain, starts)
+        score, player_metrics, warnings = self._evaluate_quality(starts, player_mines, connected)
         requested_oil = max(
             int(self.options.oil_patches),
             int(self.options.oil_per_water_body) * water_body_count,
@@ -2196,7 +2238,7 @@ class ProceduralMapGenerator:
             "start_locations": sum(1 for unit in units if unit.type_id in (0x5E, 0x5F)),
             "landmarks": sum(1 for unit in units if unit.type_id in (0x64, 0x65, 0x66)),
             "ruins": sum(1 for unit in units if unit.type_id in (0x6A, 0x6B, 0x6C, 0x6D)),
-            "connected_starts": int(self._all_starts_connected(starts)),
+            "connected_starts": int(connected),
             "protected_access_tiles": len(self.protected_access),
             "minimum_starting_forest_tiles": min(self._starting_forest_counts, default=0),
             "river_tiles": river_tiles,

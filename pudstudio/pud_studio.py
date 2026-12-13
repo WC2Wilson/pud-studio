@@ -97,8 +97,8 @@ from .terrain_autotile import (
 from .terrain_region import TerrainRegion
 
 
-APP_VERSION = "0.41"
-APP_CHANNEL = "Professional Beta"
+APP_VERSION = "0.42"
+APP_CHANNEL = "Development Preview"
 APP_TITLE = f"PUD Studio {APP_VERSION} {APP_CHANNEL}"
 
 UI_BACKGROUND = "#15191f"
@@ -2968,6 +2968,14 @@ class PUDStudio(tk.Tk):
         dialog.geometry("1080x880")
         dialog.minsize(820, 680)
 
+        header = ttk.Frame(dialog, style="Panel.TFrame", padding=(16, 10))
+        header.pack(fill="x")
+        ttk.Label(header, text="WORLD GENERATOR", style="Header.TLabel").pack(anchor="w")
+        ttk.Label(header, text="Choose a map style, set your players, then preview before changing the map.").pack(anchor="w")
+        footer = ttk.Frame(dialog, style="Panel.TFrame", padding=(12, 8))
+        footer.pack(side="bottom", fill="x")
+        nav = ttk.Frame(dialog, padding=(12, 2))
+        nav.pack(fill="x")
         shell = ttk.Frame(dialog)
         shell.pack(fill="both", expand=True)
         canvas = tk.Canvas(shell, highlightthickness=0, borderwidth=0)
@@ -2985,7 +2993,7 @@ class PUDStudio(tk.Tk):
         dialog.bind("<MouseWheel>", lambda event: canvas.yview_scroll((-1 if event.delta > 0 else 1) * 3, "units"))
 
         current_w, current_h = self.pud.dimensions
-        target_var = tk.StringVar(value="Replace current map terrain and objects")
+        target_var = tk.StringVar(value="Create a new generated map")
         width_var = tk.StringVar(value=str(current_w))
         height_var = tk.StringVar(value=str(current_h))
         era_var = tk.StringVar(value=self._era_combo_text(self.pud.era))
@@ -3010,6 +3018,7 @@ class PUDStudio(tk.Tk):
         biome_cohesion_var = tk.StringVar(value="82")
         natural_clearings_var = tk.StringVar(value="3")
         natural_var = tk.BooleanVar(value=True)
+        compact_shores_var = tk.BooleanVar(value=True)
         generation_style_var = tk.StringVar(value="Asymmetric natural")
         asymmetry_var = tk.StringVar(value="65")
         roughness_var = tk.StringVar(value="55")
@@ -3052,14 +3061,20 @@ class PUDStudio(tk.Tk):
         starting_oil_var = tk.StringVar(value="0")
         replace_units_var = tk.BooleanVar(value=True)
         fairness_var = tk.StringVar(value="Competitive")
-        quality_attempts_var = tk.StringVar(value="8")
+        quality_attempts_var = tk.StringVar(value="3")
         guarantee_connectivity_var = tk.BooleanVar(value=True)
+
+        sections = {}
+        def jump_to(frame):
+            content.update_idletasks()
+            canvas.yview_moveto(frame.winfo_y() / max(1, content.winfo_height()))
 
         def section(title: str) -> ttk.LabelFrame:
             frame = ttk.LabelFrame(content, text=title)
             frame.pack(fill="x", padx=12, pady=7)
             frame.columnconfigure(1, weight=1)
             frame.columnconfigure(3, weight=1)
+            sections[title] = frame
             return frame
 
         def entry(frame, row, column, label, variable, width=12):
@@ -3302,7 +3317,9 @@ class PUDStudio(tk.Tk):
 
         presets = section("Generator presets and smart randomizer")
         ttk.Label(presets, text="Preset:").grid(row=0, column=0, sticky="w", padx=8, pady=5)
-        ttk.Combobox(presets, state="readonly", textvariable=preset_var, values=tuple(preset_values), width=28).grid(row=0, column=1, sticky="ew", padx=8, pady=5)
+        preset_combo = ttk.Combobox(presets, state="readonly", textvariable=preset_var, values=tuple(preset_values), width=28)
+        preset_combo.grid(row=0, column=1, sticky="ew", padx=8, pady=5)
+        preset_combo.bind("<<ComboboxSelected>>", lambda _event: apply_preset())
         ttk.Button(presets, text="Apply Preset", command=apply_preset).grid(row=0, column=2, padx=8, pady=5)
         ttk.Label(presets, text="Random style:").grid(row=1, column=0, sticky="w", padx=8, pady=5)
         ttk.Combobox(
@@ -3331,16 +3348,27 @@ class PUDStudio(tk.Tk):
 
         target = section("Map target")
         ttk.Label(target, text="Generate into:").grid(row=0, column=0, sticky="w", padx=8, pady=5)
-        ttk.Combobox(
+        target_combo = ttk.Combobox(
             target, state="readonly", textvariable=target_var,
             values=("Replace current map terrain and objects", "Create a new generated map"), width=38,
-        ).grid(row=0, column=1, sticky="ew", padx=8, pady=5)
+        )
+        target_combo.grid(row=0, column=1, sticky="ew", padx=8, pady=5)
         entry(target, 0, 2, "Seed", seed_var)
         ttk.Button(target, text="New Seed", command=lambda: seed_var.set(str(__import__('time').time_ns() & 0x7FFFFFFF))).grid(row=0, column=4, padx=8, pady=5)
         ttk.Label(target, text="Width:").grid(row=1, column=0, sticky="w", padx=8, pady=5)
-        ttk.Combobox(target, state="readonly", textvariable=width_var, values=MAP_SIZE_VALUES, width=12).grid(row=1, column=1, sticky="w", padx=8, pady=5)
+        width_combo = ttk.Combobox(target, state="readonly", textvariable=width_var, values=MAP_SIZE_VALUES, width=12)
+        width_combo.grid(row=1, column=1, sticky="w", padx=8, pady=5)
         ttk.Label(target, text="Height:").grid(row=1, column=2, sticky="w", padx=8, pady=5)
-        ttk.Combobox(target, state="readonly", textvariable=height_var, values=MAP_SIZE_VALUES, width=12).grid(row=1, column=3, sticky="w", padx=8, pady=5)
+        height_combo = ttk.Combobox(target, state="readonly", textvariable=height_var, values=MAP_SIZE_VALUES, width=12)
+        height_combo.grid(row=1, column=3, sticky="w", padx=8, pady=5)
+        def target_changed(_event=None):
+            replace_current = target_var.get().startswith("Replace")
+            if replace_current:
+                width_var.set(str(current_w))
+                height_var.set(str(current_h))
+            for widget in (width_combo, height_combo):
+                widget.configure(state="disabled" if replace_current else "readonly")
+        target_combo.bind("<<ComboboxSelected>>", target_changed)
         ttk.Label(target, text="Tileset:").grid(row=2, column=0, sticky="w", padx=8, pady=5)
         ttk.Combobox(target, state="readonly", textvariable=era_var, values=tuple(f"{k} — {v}" for k, v in ERA_NAMES.items()), width=24).grid(row=2, column=1, sticky="ew", padx=8, pady=5)
         ttk.Label(target, text="Description:").grid(row=2, column=2, sticky="w", padx=8, pady=5)
@@ -3381,6 +3409,7 @@ class PUDStudio(tk.Tk):
         entry(terrain, 9, 2, "Meandering rivers", river_count_var)
         entry(terrain, 10, 0, "River width", river_width_var)
         entry(terrain, 10, 2, "River meander %", river_meander_var)
+        ttk.Checkbutton(terrain, text="Compact light-mud shorelines (recommended)", variable=compact_shores_var).grid(row=12, column=0, columnspan=4, sticky="w", padx=8, pady=5)
         ttk.Label(
             terrain,
             text="World realism smooths one-tile noise, grows coherent forest/rock masses, creates organic ground skirts and forest clearings, and then rebuilds legal Warcraft II transitions. Rivers remain protected-start-aware and receive proper shoreline chains.",
@@ -3467,10 +3496,155 @@ class PUDStudio(tk.Tk):
         ttk.Label(content, text=help_text, wraplength=900, justify="left").pack(fill="x", padx=16, pady=8)
 
         progress_var = tk.StringVar(value="Ready to generate. The entire operation is one Undo step.")
-        ttk.Label(content, textvariable=progress_var, wraplength=900, justify="left").pack(fill="x", padx=16, pady=(0, 8))
+        ttk.Label(footer, textvariable=progress_var, wraplength=900, justify="left").pack(fill="x", pady=(0, 4))
+        progress_bar = ttk.Progressbar(footer, mode="determinate", maximum=1, value=0)
+        progress_bar.pack(fill="x", pady=(0, 6))
+        buttons = ttk.Frame(footer)
+        buttons.pack(fill="x")
 
-        buttons = ttk.Frame(content)
-        buttons.pack(fill="x", padx=12, pady=(4, 14))
+        for title, label in (("Generator presets and smart randomizer", "Presets"), ("Map target", "Map size"), ("Terrain generation", "Terrain"), ("Players and starting areas", "Players"), ("Resources and neutral objects", "Resources"), ("Quality and playability", "Quality"), ("Starting player resources", "Starting stock")):
+            ttk.Button(nav, text=label, width=0, command=lambda frame=sections[title]: jump_to(frame)).pack(side="left", padx=2)
+        # Explicit speed choices avoid making first-time users guess the pass count.
+        for label, count in (("Fast", 1), ("Balanced", 3), ("Best", 8)):
+            ttk.Button(buttons, text=label, width=0, command=lambda n=count: quality_attempts_var.set(str(n))).pack(side="left", padx=2)
+
+        def report_progress(attempt, total):
+            progress_bar.configure(maximum=total, value=attempt-1)
+            progress_var.set(f"Generating candidate {attempt} of {total}...")
+            dialog.update_idletasks()
+
+        active_cancel = [None]
+        def close_generator():
+            if active_cancel[0] is not None:
+                active_cancel[0].set()
+                progress_var.set("Cancelling after the current generation pass...")
+            else:
+                dialog.destroy()
+
+        def run_generation(generator):
+            cancel = threading.Event()
+            active_cancel[0] = cancel
+            events = queue.Queue()
+            done = tk.BooleanVar(value=False)
+            outcome = {}
+            disabled = []
+            def descendants(parent):
+                for child in parent.winfo_children():
+                    yield child
+                    yield from descendants(child)
+            for widget in descendants(dialog):
+                if widget is cancel_button or not isinstance(widget, (ttk.Button, ttk.Entry, ttk.Combobox, ttk.Checkbutton)):
+                    continue
+                old_state = str(widget.cget("state"))
+                disabled.append((widget,old_state))
+                widget.configure(state="disabled")
+            cancel_button.configure(text="Stop")
+            def worker():
+                try:
+                    def progress(attempt,total):
+                        if cancel.is_set():
+                            raise InterruptedError("Generation cancelled")
+                        events.put(("progress",(attempt,total)))
+                    result = generator.generate(progress=progress)
+                    events.put(("done",None if cancel.is_set() else result))
+                except InterruptedError:
+                    events.put(("done",None))
+                except Exception as exc:
+                    events.put(("error",exc))
+            def poll():
+                try:
+                    while True:
+                        kind,payload = events.get_nowait()
+                        if kind == "progress" and not cancel.is_set():
+                            report_progress(*payload)
+                        elif kind in ("done","error"):
+                            outcome[kind] = payload
+                            done.set(True)
+                            return
+                except queue.Empty:
+                    dialog.after(50,poll)
+            threading.Thread(target=worker,daemon=True).start()
+            dialog.after(50,poll)
+            dialog.wait_variable(done)
+            active_cancel[0] = None
+            cancel_button.configure(text="Cancel")
+            for widget,old_state in disabled:
+                if widget.winfo_exists():
+                    widget.configure(state=old_state)
+            if "error" in outcome:
+                raise outcome["error"]
+            return outcome.get("done")
+
+        def confirm_preview(result, atlas, width, height):
+            preview = self._create_dialog(dialog)
+            preview.title("World preview - review before applying")
+            preview.transient(dialog)
+            preview.grab_set()
+            accepted = [False]
+            frame = ttk.Frame(preview, padding=14)
+            frame.pack(fill="both", expand=True)
+            ttk.Label(frame, text=f"{width} x {height}  |  Seed {result.seed}  |  Quality {result.quality_score:.1f}/100", style="Header.TLabel").pack(anchor="w")
+            budget = max(200, min(500, preview.winfo_screenheight() - (330 if len(result.starts) > 4 else 240)))
+            tile_size = max(1, min(8, budget // max(width, height)))
+            if Image is not None:
+                image = Image.new("RGB", (width * tile_size, height * tile_size))
+                colors = {"light_water":"#347fb5", "dark_water":"#18517f", "light_coast":"#b08c46", "dark_coast":"#916b35", "light_ground":"#588c30", "dark_ground":"#386423", "forest":"#174421", "mountains":"#77716b"}
+                cached_tiles = {}
+                for i, tile_id in enumerate(result.terrain):
+                    xy = ((i % width)*tile_size, (i // width)*tile_size)
+                    if atlas:
+                        if tile_id not in cached_tiles:
+                            cached_tiles[tile_id] = atlas.tile(tile_id, tile_size)
+                        image.paste(cached_tiles[tile_id], xy)
+                    else:
+                        image.paste(colors.get(result.materials[i], "#888888"), (*xy, xy[0]+tile_size, xy[1]+tile_size))
+                draw = ImageDraw.Draw(image)
+                for index, (x, y) in enumerate(result.starts):
+                    cx, cy = x*tile_size+tile_size//2, y*tile_size+tile_size//2
+                    radius = max(3, tile_size)
+                    draw.ellipse((cx-radius,cy-radius,cx+radius,cy+radius), fill=PLAYER_COLORS[index], outline="white", width=1)
+                    draw.text((cx+radius+1,cy-radius),str(index+1),fill="white",stroke_width=1,stroke_fill="black")
+                for unit in result.units:
+                    if unit.type_id in (0x5C,0x5D):
+                        x,y = unit.x*tile_size,unit.y*tile_size
+                        draw.rectangle((x,y,x+max(2,tile_size),y+max(2,tile_size)),fill="#ffd34e" if unit.type_id==0x5C else "#90dfff",outline="black")
+                photo = ImageTk.PhotoImage(image, master=preview)
+                label = ttk.Label(frame, image=photo)
+                label.image = photo
+                label.pack(pady=10)
+            summary = f"{len(result.starts)} players  |  {result.counts.get('gold_mines',0)} gold mines  |  {result.counts.get('oil_patches',0)} oil patches  |  Land routes: {'connected' if result.counts.get('connected_starts') else 'not all connected'}"
+            ttk.Label(frame, text=summary, wraplength=620).pack(anchor="w", pady=4)
+            ttk.Label(frame, text="Legend: numbered circles = player starts | yellow squares = gold | blue squares = oil", wraplength=620).pack(anchor="w")
+            if result.player_metrics:
+                stats = ttk.Frame(frame)
+                stats.pack(fill="x", pady=6)
+                ttk.Label(stats, text="Player", width=10).grid(row=0,column=0,sticky="w")
+                ttk.Label(stats, text="Buildable area", width=16).grid(row=0,column=1,sticky="w")
+                ttk.Label(stats, text="Nearby mines", width=15).grid(row=0,column=2,sticky="w")
+                ttk.Label(stats, text="Closest mine", width=14).grid(row=0,column=3,sticky="w")
+                for i,(area,mines,distance) in enumerate(result.player_metrics,1):
+                    ttk.Label(stats,text=f"P{i}").grid(row=i,column=0,sticky="w")
+                    ttk.Label(stats,text=str(area)).grid(row=i,column=1,sticky="w")
+                    ttk.Label(stats,text=str(mines)).grid(row=i,column=2,sticky="w")
+                    ttk.Label(stats,text=f"{distance} tiles" if distance>=0 else "None").grid(row=i,column=3,sticky="w")
+            warnings = [w for w in result.warnings if not w.startswith("Quality pass")]
+            if warnings:
+                ttk.Label(frame, text="Warnings: " + " | ".join(warnings), wraplength=620, justify="left").pack(anchor="w", pady=4)
+            actions = ttk.Frame(frame)
+            actions.pack(fill="x", pady=(8,0))
+            def accept():
+                accepted[0] = True
+                preview.destroy()
+            ttk.Button(actions, text="Apply this world", style="Accent.TButton", command=accept).pack(side="right", padx=4)
+            ttk.Button(actions, text="Back to settings", command=preview.destroy).pack(side="right", padx=4)
+            def reroll():
+                seed_var.set(str(__import__("time").time_ns() & 0x7FFFFFFF))
+                preview.destroy()
+            ttk.Button(actions, text="New seed", command=reroll).pack(side="left", padx=4)
+            preview.wait_window()
+            if dialog.winfo_exists():
+                dialog.grab_set()
+            return accepted[0]
 
         def parse_int(variable, label, minimum=0, maximum=None):
             try:
@@ -3492,6 +3666,7 @@ class PUDStudio(tk.Tk):
             return value
 
         def generate():
+            generate_button.configure(state="disabled")
             try:
                 width = parse_int(width_var, "Width", MIN_MAP_DIMENSION, MAX_MAP_DIMENSION)
                 height = parse_int(height_var, "Height", MIN_MAP_DIMENSION, MAX_MAP_DIMENSION)
@@ -3551,6 +3726,7 @@ class PUDStudio(tk.Tk):
                     biome_cohesion=parse_int(biome_cohesion_var, "Biome cohesion", 0, 100),
                     natural_clearings=parse_int(natural_clearings_var, "Natural forest clearings", 0, 24),
                     natural_tile_variants=natural_var.get(),
+                    compact_shores=compact_shores_var.get(),
                     generation_style=generation_style_var.get(),
                     asymmetry_strength=parse_int(asymmetry_var, "Asymmetry strength", 0, 100),
                     terrain_roughness=parse_int(roughness_var, "Terrain roughness", 0, 100),
@@ -3563,6 +3739,9 @@ class PUDStudio(tk.Tk):
                 if options.gold_per_mine % RESOURCE_STEP or options.oil_per_patch % RESOURCE_STEP:
                     raise ValueError(f"Gold and oil amounts must be multiples of {RESOURCE_STEP:,}.")
 
+                gold_value = parse_int(starting_gold_var, "Starting gold", 0, 65535)
+                lumber_value = parse_int(starting_lumber_var, "Starting lumber", 0, 65535)
+                oil_value = parse_int(starting_oil_var, "Starting oil", 0, 65535)
                 progress_var.set("Building terrain, shaping coherent biomes, carving natural clearings/rivers, balancing starts, and selecting the best quality pass…")
                 dialog.update_idletasks()
                 creating_new = target_var.get() == "Create a new generated map"
@@ -3599,7 +3778,7 @@ class PUDStudio(tk.Tk):
                     except Exception:
                         return 0
 
-                result = ProceduralMapGenerator(
+                generator = ProceduralMapGenerator(
                     width,
                     height,
                     options,
@@ -3607,7 +3786,16 @@ class PUDStudio(tk.Tk):
                     footprint_for=footprint,
                     existing_units=existing_units,
                     movement_for=movement,
-                ).generate()
+                )
+                result = run_generation(generator)
+                if result is None:
+                    progress_var.set("Generation cancelled. No map changes were made.")
+                    return
+                progress_bar.configure(value=options.quality_attempts)
+                progress_var.set("Candidate ready. Review the map before applying.")
+                if not confirm_preview(result, generation_atlas, width, height):
+                    progress_var.set("Preview closed. No map changes were made.")
+                    return
                 candidate.terrain = result.terrain
                 candidate.units = existing_units + list(result.units)
 
@@ -3630,9 +3818,6 @@ class PUDStudio(tk.Tk):
                 start_gold = [0] * 16
                 start_lumber = [0] * 16
                 start_oil = [0] * 16
-                gold_value = parse_int(starting_gold_var, "Starting gold", 0, 65535)
-                lumber_value = parse_int(starting_lumber_var, "Starting lumber", 0, 65535)
-                oil_value = parse_int(starting_oil_var, "Starting oil", 0, 65535)
                 for player in range(player_count):
                     owners[player] = 5 if player < human_count else 4
                     sides[player] = result.races[player]
@@ -3689,9 +3874,15 @@ class PUDStudio(tk.Tk):
             except Exception as exc:
                 messagebox.showerror("Map generation failed", str(exc), parent=dialog)
                 progress_var.set(f"Generation failed: {exc}")
+            finally:
+                if dialog.winfo_exists():
+                    generate_button.configure(state="normal")
 
-        ttk.Button(buttons, text="Cancel", command=dialog.destroy).pack(side="right", padx=4)
-        ttk.Button(buttons, text="Generate Map", command=generate).pack(side="right", padx=4)
+        cancel_button = ttk.Button(buttons, text="Cancel", command=close_generator)
+        cancel_button.pack(side="right", padx=4)
+        dialog.protocol("WM_DELETE_WINDOW", close_generator)
+        generate_button = ttk.Button(buttons, text="Preview & Generate", style="Accent.TButton", command=generate)
+        generate_button.pack(side="right", padx=4)
         dialog.wait_window()
 
     def push_undo(self):

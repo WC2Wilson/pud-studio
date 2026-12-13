@@ -1,0 +1,15 @@
+PUD Studio 0.42 - Generator Development Preview
+
+- Light-mud shore generation follows the stock PUD shoreline adjacency pattern.
+- Compact shores by default; optional wider shores.
+- Final MTXM land-connectivity check used in candidate quality scoring.
+- Non-destructive preview with HD map artwork, player markers, gold and oil markers,
+  per-player fairness metrics, warnings, and a new-seed option.
+- Generation runs off the UI thread with progress and stop controls.
+- Persistent navigation and generation footer; fast, balanced and best presets.
+- New-map creation defaults to a separate document; dimensions locked when replacing.
+- Same-owner start markers inside Town Halls no longer trigger false overlap warnings.
+- Regression tests for shorelines, determinism, final connectivity, preview, undo and cancellation.
+
+Local development preview; not yet a public GitHub release.
+Extract all files and launch PUDStudio.exe. Warcraft II game artwork is not bundled.

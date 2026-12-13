@@ -1,7 +1,9 @@
-PUD Studio 0.41 Professional Beta
+PUD Studio 0.42 Development Preview
 =================================
 
 PUD Studio is a professional Warcraft II .PUD map editor and reverse-engineering workbench.
+
+0.42 PREVIEW: See CHANGELOG_0_42.txt for the new generator and light-coast fixes.
 
 QUICK START
 -----------

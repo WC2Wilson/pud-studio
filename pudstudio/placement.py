@@ -102,6 +102,14 @@ class PlacementChecker:
                 if issue:
                     return PlacementIssue("Clearance", issue)
             if self.check_overlap:
+                # A same-owner start marker is metadata, not a physical
+                # object. Generated prebuilt bases intentionally center it
+                # inside their Town Hall. Do not flag that specific pair.
+                if unit.owner == other.owner and (
+                    (unit.type_id in (0x5E, 0x5F) and other.type_id in TOWN_HALL_TYPES)
+                    or (other.type_id in (0x5E, 0x5F) and unit.type_id in TOWN_HALL_TYPES)
+                ):
+                    continue
                 other_rect = (other.x, other.y, *self.footprint(other.type_id))
                 if rectangles_overlap(proposed, other_rect):
                     name = self.unit_names.get(other.type_id, f"type 0x{other.type_id:02X}")

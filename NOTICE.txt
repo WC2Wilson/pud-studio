@@ -1,4 +1,4 @@
-PUD Studio 0.41
+PUD Studio 0.42
 ===============
 
 PUD Studio reads compatible graphics and metadata from the Warcraft II installation configured by the user.

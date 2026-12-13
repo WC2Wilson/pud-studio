@@ -1,4 +1,4 @@
-# PUD Studio 0.41 Professional Beta
+# PUD Studio 0.42 Development Preview
 
 [Download the latest Windows release](https://github.com/WC2Wilson/pud-studio/releases/latest).
 
@@ -24,6 +24,10 @@ The editor can display Warcraft II Remastered terrain and unit/building graphics
 ---
 
 # Installation
+
+## Development preview
+
+Use Generate World, choose a preset and size, choose Fast / Balanced / Best, then Preview & Generate. Review the map, fairness metrics, resource markers and warnings before applying. Stop cancels after the current pass. Compact light-mud shorelines are enabled by default.
 
 ## Portable Windows ZIP (recommended)
 

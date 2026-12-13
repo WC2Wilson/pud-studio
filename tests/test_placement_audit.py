@@ -108,3 +108,10 @@ class PlacementAuditTests(unittest.TestCase):
         self.assertEqual(checker.findings(), [])
         self.assertEqual(checker.issue_for(UnitRecord(4, 4, 0, 0, 0)).rule, "Bounds")
         self.assertFalse(pud.reads)
+
+    def test_same_owner_start_marker_inside_hall_is_not_an_overlap(self):
+        hall = UnitRecord(12,12,0x4A,0,0)
+        marker = UnitRecord(14,14,0x5E,0,0)
+        self.assertEqual(PlacementChecker(self.make_map([hall,marker]),{}).findings(),[])
+        foreign_marker = UnitRecord(14,14,0x5E,1,0)
+        self.assertEqual(len(PlacementChecker(self.make_map([hall,foreign_marker]),{}).findings()),2)

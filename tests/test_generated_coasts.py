@@ -1,0 +1,36 @@
+import unittest
+from collections import Counter
+from pudstudio.map_generator import MapGenerationOptions, ProceduralMapGenerator
+from pudstudio.game_assets import GameTileset
+
+class GeneratedCoastTests(unittest.TestCase):
+    def test_light_mud_only_and_water_edges_remain(self):
+        for seed in (1, 42, 2026):
+            for compact in (True, False):
+                with self.subTest(seed=seed, compact=compact):
+                    result = ProceduralMapGenerator(64, 48, MapGenerationOptions(
+                        seed=seed, water_percent=35, compact_shores=compact,
+                        minimum_forest_tiles_per_player=0, guarantee_connected_starts=False,
+                    )).generate()
+                    self.assertTrue(any(t >> 8 == 2 for t in result.terrain))
+                    self.assertTrue(any(0x30 <= t <= 0x3f for t in result.terrain))
+                    self.assertFalse(any(0x40 <= t <= 0x4f or t >> 8 == 3 for t in result.terrain))
+                    self.assertTrue(all(GameTileset.known_tile_corner_materials(t) for t in result.terrain))
+
+    def test_progress_and_reproducible_seed(self):
+        options = MapGenerationOptions(seed=17, quality_attempts=2)
+        events = []
+        a = ProceduralMapGenerator(48, 48, options).generate(progress=lambda i,n: events.append((i,n)))
+        b = ProceduralMapGenerator(48, 48, options).generate()
+        self.assertEqual(events, [(1,2),(2,2)])
+        self.assertEqual(a.terrain, b.terrain)
+        self.assertEqual(a.units, b.units)
+
+    def test_final_tile_connectivity_detects_forest_transition_barrier(self):
+        g = ProceduralMapGenerator(8,8,MapGenerationOptions())
+        tiles = [0x50]*64
+        for y in range(8):
+            tiles[y*8+4] = 0x700
+        self.assertFalse(g._final_tile_connectivity(tiles,[(2,3),(6,3)]))
+        tiles[4*8+4] = 0x50
+        self.assertTrue(g._final_tile_connectivity(tiles,[(2,3),(6,3)]))
