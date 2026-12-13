@@ -65,3 +65,14 @@ class PlayabilityTests(unittest.TestCase):
         self.assertEqual(g._place_oil_patches(units),(1,1))
         self.assertEqual(len(units),1)
         self.assertGreaterEqual(units[0].x,14)
+
+    def test_classic_duel_has_two_distinct_routes_and_verified_pads(self):
+        template=PUDFile.load(Path(__file__).resolve().parents[1]/"pudstudio/defaults/blank_template.pud")
+        opts=MapGenerationOptions(seed=42,player_count=2,water_percent=0,classic_battlefield=True,neutral_mines=3,quality_attempts=1)
+        gen=ProceduralMapGenerator(64,64,opts,footprint_for=lambda i:template.udta.get_pair("unit_size",i))
+        g=gen.generate()
+        ground={(i%64,i//64) for i,t in enumerate(g.terrain) if GameTileset.movement_values_for_tile(t)[0]==1 and not gen.occupancy[i]}
+        paths=gen._classic_route_paths(ground,g.starts)
+        self.assertEqual(len(paths),2)
+        self.assertGreater(len(set(paths[1])-set(paths[0])),12)
+        self.assertEqual(g.counts["reserved_expansion_pads"],3,g.warnings)

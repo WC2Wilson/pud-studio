@@ -644,6 +644,14 @@ class ProceduralMapGenerator:
         """
         if len(starts) < 2 or not self._inside(*starts[0]):
             return
+        if self.options.classic_battlefield:
+            ground={(i%self.width,i//self.width) for i,v in enumerate(self.grid) if v in LAND_MATERIALS}
+            for path in self._classic_route_paths(ground,starts):
+                for x,y in path:
+                    for dx,dy in ((0,0),(1,0),(-1,0),(0,1),(0,-1)):
+                        nx,ny=x+dx,y+dy
+                        if self._inside(nx,ny) and not self.occupancy[self._index(nx,ny)]:
+                            self.protected_access.add(self._index(nx,ny))
         from collections import deque
         root = self._index(*starts[0])
         if self.grid[root] not in LAND_MATERIALS:
@@ -1231,6 +1239,8 @@ class ProceduralMapGenerator:
         fw,fh=self.footprint_for(GOLD_MINE_TYPE)
         fw,fh=max(1,fw),max(1,fh)
         candidates=[]
+        hw,hh=self.footprint_for(0x4A)
+        hw,hh=max(4,hw),max(4,hh)
         for _ in range(min(2000,max(500,self.width*self.height//4))):
             x=self.rng.randrange(max(1,self.width-fw+1))
             y=self.rng.randrange(max(1,self.height-fh+1))
@@ -1251,13 +1261,30 @@ class ProceduralMapGenerator:
             separation=min((math.hypot(cx-m.x-fw//2,cy-m.y-fh//2) for m in units if m.type_id==GOLD_MINE_TYPE),default=100)
             if separation<9:
                 continue
+            pads=[]
+            for px,py in ((x-fw-hw-3,y),(x+fw+3,y),(x,y-hh-3),(x,y+fh+3)):
+                if px<2 or py<2 or px+hw+2>self.width or py+hh+2>self.height:continue
+                cells=[self._index(xx,yy) for yy in range(py,py+hh) for xx in range(px,px+hw)]
+                if any(i not in reachable or self.occupancy[i] or i in self.protected_access or i in self.protected_terrain or self.grid[i] not in LAND_MATERIALS for i in cells):continue
+                buffer=[self._index(xx,yy) for yy in range(py-1,py+hh+1) for xx in range(px-1,px+hw+1)]
+                if any(self.grid[i] not in LAND_MATERIALS for i in buffer):continue
+                if any(hall_mine_clearance_issue(0x4A,px,py,u.type_id,u.x,u.y) for u in units if u.type_id==GOLD_MINE_TYPE):continue
+                pads.append((px,py,cells))
+            if not pads:continue
             fairness=(ds[1]-ds[0]) if len(ds)>1 else 0
             ideal=max(16,min(self.width,self.height)*0.28)
             score=clear/len(ring)*25+min(separation,30)*0.7-fairness*0.7-abs(ds[0]-ideal)*0.6
-            candidates.append((score,x,y))
+            candidates.append((score,x,y,pads[0]))
         if not candidates:
             return None
-        _,x,y=max(candidates)
+        _,x,y,(px,py,cells)=max(candidates)
+        for yy in range(py-1,py+hh+1):
+            for xx in range(px-1,px+hw+1):
+                i=self._index(xx,yy)
+                self.protected_terrain[i]=self.options.base_material
+                if not self.occupancy[i]:self.protected_access.add(i)
+        for i in cells:self.protected_access.add(i)
+        self._expansion_pads=getattr(self,'_expansion_pads',[])+[(x,y,px,py,hw,hh)]
         self._occupy(x,y,GOLD_MINE_TYPE)
         self._reserve_object_halo(UnitRecord(x,y,GOLD_MINE_TYPE,15,0),1)
         return UnitRecord(x,y,GOLD_MINE_TYPE,15,self._varied_resource_data(self.options.gold_per_mine))
@@ -1302,7 +1329,8 @@ class ProceduralMapGenerator:
         # paint that later disappears into a coast/light-ground separator.
         for repair_pass in range(7):
             counts = [self._nearby_forest_count(start) for start in starts]
-            if all(count >= required for count in counts):
+            target = max(required,min(required*2,round(max(counts,default=0)*.65))) if self.options.playable_bases and self.options.fairness_mode!='Wild' else required
+            if all(count >= target for count in counts):
                 break
 
             access_distance = (
@@ -1312,9 +1340,9 @@ class ProceduralMapGenerator:
             changed = False
             for player, start in enumerate(starts):
                 current = self._nearby_forest_count(start)
-                if current >= required:
+                if current >= target:
                     continue
-                missing = required - current
+                missing = target - current
                 reachable = self._reachable_land(start)
                 if not reachable:
                     continue
@@ -2169,17 +2197,64 @@ class ProceduralMapGenerator:
         dx,dy=b[0]-a[0],b[1]-a[1]
         length=max(1,math.hypot(dx,dy))
         nx,ny=-dy/length,dx/length
+        phase=self.rng.uniform(0,math.tau)
         for step in range(-span,span+1):
-            x=round(cx+nx*step);y=round(cy+ny*step)
+            u=step/max(1,span)
+            bend=math.sin(u*2.8+phase)*span*.18
+            x=round(cx+nx*step+dx/length*bend)
+            y=round(cy+ny*step+dy/length*bend)
             if self._near_any_start(x,y,starts,extra=4):continue
-            self._draw_disk(x,y,max(2,span//3),"mountains")
-        # Two flanks allow armies to approach the center from either direction.
+            radius=max(2,round(span*.38*(1-.60*abs(u))*(1+.22*math.sin(step*.7+phase))))
+            self._draw_disk(x,y,radius,"mountains")
+        self._classic_flanks=[]
         if self.options.connect_paths or self.options.guarantee_connected_starts:
             for sign in (-1,1):
-                flank=(max(2,min(self.width-3,round(cx+nx*sign*(span+6)))),
-                       max(2,min(self.height-3,round(cy+ny*sign*(span+6)))))
+                flank=(max(2,min(self.width-3,round(cx+nx*sign*(span+7)))),
+                       max(2,min(self.height-3,round(cy+ny*sign*(span+7)))))
+                self._classic_flanks.append(flank)
                 for start in starts:
-                    self._draw_line(start,flank,max(3,self.options.path_width),self.options.base_material)
+                    self._draw_line(start,flank,max(4,self.options.path_width+1),self.options.base_material)
+
+    def _classic_route_paths(self, ground, starts):
+        """Route through opposite flanks and penalize reuse of the first corridor."""
+        from heapq import heappush, heappop
+        if not ground or len(starts)<2:return []
+        def nearest(p):return min(ground,key=lambda q:(self._distance_sq(p,q),q))
+        used=set()
+        def route(a,b):
+            a,b=nearest(a),nearest(b)
+            cost={a:0};parent={a:None};q=[(0,a)]
+            while q:
+                d,p=heappop(q)
+                if d!=cost[p]:continue
+                if p==b:
+                    path=[]
+                    while p is not None:path.append(p);p=parent[p]
+                    return path[::-1]
+                x,y=p
+                for dx,dy in ((-1,0),(1,0),(0,-1),(0,1),(-1,-1),(1,-1),(-1,1),(1,1)):
+                    n=x+dx,y+dy
+                    if n not in ground or (dx and dy and ((x+dx,y) not in ground or (x,y+dy) not in ground)):continue
+                    extra=45 if n in used and min(self._distance_sq(n,a),self._distance_sq(n,b))>36 else 0
+                    nd=d+(14 if dx and dy else 10)+extra
+                    if nd<cost.get(n,10**12):
+                        cost[n]=nd;parent[n]=p;heappush(q,(nd,n))
+            return []
+        paths=[]
+        for flank in getattr(self,"_classic_flanks",[]):
+            if len(starts)==2:
+                left=route(starts[0],flank);right=route(flank,starts[1])
+                branch=left+right[1:] if left and right else []
+                if branch:
+                    paths.append(branch)
+                    used.update((x+dx,y+dy) for x,y in branch for dx in range(-2,3) for dy in range(-2,3))
+            else:
+                for start in starts:
+                    branch=route(start,flank)
+                    if branch:paths.append(branch)
+        if not paths:
+            paths=[route(starts[0],p) for p in starts[1:]]
+        return [p for p in paths if p]
 
     def _classic_dirt_routes(self, lattice, starts):
         """Add deliberate mud clearings and branching tracks on safe ground only."""
@@ -2203,23 +2278,13 @@ class ProceduralMapGenerator:
         # Follow actual walkable ground, routing around the central ridge.
         from collections import deque
         ground={(x,y) for y,row in enumerate(old) for x,v in enumerate(row) if v=="light_ground"}
-        root=min(ground,key=lambda p: self._distance_sq(p,starts[0])) if ground else None
-        if root:
-            parent={root:None};q=deque([root])
-            while q:
-                x,y=q.popleft()
-                for dx,dy in ((-1,-1),(1,-1),(-1,1),(1,1),(-1,0),(1,0),(0,-1),(0,1)):
-                    n=(x+dx,y+dy)
-                    if dx and dy and ((x+dx,y) not in ground or (x,y+dy) not in ground):
-                        continue
-                    if n in ground and n not in parent:
-                        parent[n]=(x,y);q.append(n)
-            for target in starts[1:]:
-                point=min(parent,key=lambda p:self._distance_sq(p,target))
-                while point is not None:
-                    x,y=point
-                    disk(x,y,3 if math.sin(x*.28+y*.31)>0.2 else 2)
-                    point=parent[point]
+        for path in self._classic_route_paths(ground,starts):
+            for x,y in path:
+                disk(x,y,3 if math.sin(x*.28+y*.31)>0.2 else 2)
+        # Uneven grassy pockets make the dirt less like a solid motorway.
+        for x,y in tuple(paint):
+            if math.sin(x*.81+y*.33)+math.cos(y*.73-x*.19)>1.85 and all((x+dx,y+dy) in paint for dx,dy in ((1,0),(-1,0),(0,1),(0,-1))):
+                paint.discard((x,y))
         for x,y in paint:lattice[y][x]="light_coast"
 
     def _terrain(self, starts=None) -> list[int]:
@@ -2443,6 +2508,16 @@ class ProceduralMapGenerator:
                                         list(self.existing_units)+units,player_mines,self.footprint_for,
                                         radius=max(12,self.options.clear_radius+7))
         critical = 0
+        pads=getattr(self,"_expansion_pads",[])
+        usable_pads=sum(all(GameTileset.movement_values_for_tile(terrain[self._index(xx,yy)])[0]==1
+                            and not self.occupancy[self._index(xx,yy)]
+                            for yy in range(py,py+hh) for xx in range(px,px+hw))
+                        and not any(hall_mine_clearance_issue(0x4A,px,py,u.type_id,u.x,u.y)
+                                    for u in units if u.type_id==GOLD_MINE_TYPE)
+                        for _,_,px,py,hw,hh in pads)
+        if self.options.playable_bases and usable_pads<len(expansions):
+            critical += len(expansions)-usable_pads
+            warnings += (f"Only {usable_pads}/{len(expansions)} expansion mines have a verified Town Hall-sized clearing.",)
         for player, row in enumerate(playability,1):
             if not row.exit_tiles:
                 critical += 1; warnings += (f"P{player}: no usable base exit.",)
@@ -2464,7 +2539,11 @@ class ProceduralMapGenerator:
             score = round(max(0,score-min(60,critical*9)),1)
             if playability:
                 areas=[r.building_sites for r in playability]
-                score=round(max(0,score-10*(1-min(areas)/max(1,max(areas)))),1)
+                trees=[r.reachable_trees for r in playability]
+                ratio=min(trees)/max(1,max(trees))
+                score=round(max(0,score-10*(1-min(areas)/max(1,max(areas)))-12*(1-ratio)),1)
+                if self.options.minimum_forest_tiles_per_player and ratio<.65:
+                    warnings += ("Reachable lumber is uneven between starts.",)
         requested_oil = max(
             int(self.options.oil_patches),
             int(self.options.oil_per_water_body) * water_body_count,
@@ -2507,6 +2586,7 @@ class ProceduralMapGenerator:
             "connected_starts": int(connected),
             "critical_playability_issues": critical,
             "expansion_mines": len(expansions),
+            "reserved_expansion_pads": usable_pads,
             "minimum_reachable_expansions": min((r.reachable_expansions for r in playability),default=0),
             "minimum_building_sites": min((r.building_sites for r in playability),default=0),
             "protected_access_tiles": len(self.protected_access),

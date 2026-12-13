@@ -942,6 +942,17 @@ class PUDStudio(tk.Tk):
         file_menu.add_command(label="Import Graphic as Game Tiles…", command=self.import_graphic_as_tiles)
         file_menu.add_command(label="Export Full Map PNG…", command=self.export_map_png)
         file_menu.add_command(label="Export Map PNG to Clipboard", accelerator="Ctrl+Shift+C", command=self.export_map_png_to_clipboard)
+        self.export_outlines_var = tk.BooleanVar(value=True)
+        self.export_resources_var = tk.BooleanVar(value=True)
+        self.export_starts_var = tk.BooleanVar(value=True)
+        export_options = tk.Menu(file_menu, tearoff=False)
+        export_options.add_checkbutton(label="Show player outlines", variable=self.export_outlines_var)
+        export_options.add_checkbutton(label="Show resource amounts", variable=self.export_resources_var)
+        export_options.add_checkbutton(label="Show starting locations", variable=self.export_starts_var)
+        export_options.add_separator()
+        export_options.add_command(label="Clean artwork (no overlays)", command=lambda: self._set_export_overlays(False))
+        export_options.add_command(label="Map analysis (all overlays)", command=lambda: self._set_export_overlays(True))
+        file_menu.add_cascade(label="Map PNG Options", menu=export_options)
         file_menu.add_separator()
         file_menu.add_command(label="Exit", command=self.on_exit)
         menu.add_cascade(label="File", menu=file_menu)
@@ -3649,7 +3660,7 @@ class PUDStudio(tk.Tk):
             ttk.Label(frame, text=summary, wraplength=620).pack(anchor="w", pady=4)
             ttk.Label(frame, text="Legend: numbered circles = player starts | yellow squares = gold | blue squares = oil", wraplength=620).pack(anchor="w")
             if result.playability:
-                ttk.Label(frame,text=f"Playability audit: {result.critical_issues} critical issues | {result.counts.get('expansion_mines',0)} neutral expansion mines",style="Header.TLabel").pack(anchor="w",pady=(5,0))
+                ttk.Label(frame,text=f"Playability audit: {result.critical_issues} critical issues | {result.counts.get('reserved_expansion_pads',0)}/{result.counts.get('expansion_mines',0)} expansion clearings",style="Header.TLabel").pack(anchor="w",pady=(5,0))
                 stats=ttk.Frame(frame)
                 stats.pack(fill="x",pady=5)
                 for col,(label,width_) in enumerate((("Player",7),("Free sites",10),("Gold access",12),("Gold walk",10),("Lumber",9),("Exits",7),("Routes",8),("Expansions",10))):
@@ -6639,12 +6650,18 @@ class PUDStudio(tk.Tk):
             return False
         return True
 
+    def _set_export_overlays(self, enabled):
+        for var in (self.export_outlines_var,self.export_resources_var,self.export_starts_var):
+            var.set(enabled)
+
     def _render_full_map_image(self):
         """Shared full-resolution renderer for PNG files and clipboard."""
         image = render_layer(self.pud, "Terrain", 32, self.atlas).convert("RGBA")
         from PIL import ImageDraw
         draw = ImageDraw.Draw(image)
         for unit in self.pud.units:
+            if unit.type_id in (0x5E,0x5F) and not self.export_starts_var.get():
+                continue
             footprint_w, footprint_h = self._object_footprint(unit.type_id)
             x0, y0 = unit.x * 32, unit.y * 32
             x1, y1 = (unit.x + footprint_w) * 32, (unit.y + footprint_h) * 32
@@ -6658,8 +6675,9 @@ class PUDStudio(tk.Tk):
             else:
                 color = player_color(unit.owner)
                 draw.ellipse((x0 + 4, y0 + 4, x0 + 24, y0 + 24), fill=color, outline="black")
-            draw.rectangle((x0 + 1, y0 + 1, x1 - 1, y1 - 1), outline=player_color(unit.owner), width=2)
-            if unit.is_resource_node:
+            if self.export_outlines_var.get():
+                draw.rectangle((x0 + 1, y0 + 1, x1 - 1, y1 - 1), outline=player_color(unit.owner), width=2)
+            if unit.is_resource_node and self.export_resources_var.get():
                 draw.text((x0 + 4, y1 - 14), f"{unit.resource_amount:,}", fill="#ffe46b", stroke_width=2, stroke_fill="#000000")
         return image.convert("RGB")
 

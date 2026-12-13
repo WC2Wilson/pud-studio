@@ -53,3 +53,18 @@ class ImageClipboardTests(unittest.TestCase):
             PUDStudio.export_map_png_to_clipboard(editor)
         copy.assert_called_once_with(im,123)
         self.assertIn("2048 x 1024",editor.status_var.set.call_args.args[0])
+
+    def test_clean_export_hides_overlays_without_hiding_resource_sprite(self):
+        from pudstudio.pud_core import UnitRecord
+        editor=Mock()
+        editor.pud.units=[UnitRecord(0,0,0x5e,0,0),UnitRecord(1,0,0x5c,15,4)]
+        editor._object_footprint.return_value=(1,1)
+        editor.unit_asset_manager.image_for.return_value=Image.new("RGBA",(20,20),"red")
+        for var in (editor.export_outlines_var,editor.export_resources_var,editor.export_starts_var):
+            var.get.return_value=False
+        with patch("pudstudio.pud_studio.render_layer",return_value=Image.new("RGB",(64,32),"green")):
+            result=PUDStudio._render_full_map_image(editor)
+        self.assertEqual(result.getpixel((16,16)),(0,128,0))
+        self.assertEqual(result.getpixel((48,16)),(255,0,0))
+        self.assertEqual(result.getpixel((33,1)),(0,128,0))
+        self.assertEqual(editor.unit_asset_manager.image_for.call_count,1)
