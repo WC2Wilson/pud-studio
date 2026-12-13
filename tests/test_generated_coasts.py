@@ -68,3 +68,30 @@ class GeneratedCoastTests(unittest.TestCase):
         before=[r[:] for r in grid]
         ProceduralMapGenerator._repair_generated_water_corners(grid)
         self.assertEqual(grid,before)
+
+    def test_two_separate_lakes_get_one_shore_each(self):
+        g=ProceduralMapGenerator(48,32,MapGenerationOptions(seed=7))
+        for y in range(8,24):
+            for x in range(4,18):
+                g.grid[y*48+x]="dark_water"
+        for y in range(10,17):
+            for x in range(31,38):
+                g.grid[y*48+x]="light_water"
+        # Simulate a stale outer ring left by a prior normalization.
+        for y in range(3,29):
+            g.grid[y*48+24]="light_coast"
+        g._normalize_feature_edges()
+        for y in range(3,29):g.grid[y*48+24]="light_coast"
+        tiles=g._terrain()
+        self.assertTrue(all(0x50<=tiles[y*48+24]<=0x5f for y in range(5,27)))
+        self.assertTrue(any(t>>8==2 for t in tiles))
+        self.assertTrue(any(0x20<=t<=0x23 for t in tiles))
+        self.assertTrue(all(0x10<=tiles[y*48+x]<=0x13 or 0x20<=tiles[y*48+x]<=0x23 or tiles[y*48+x]>>8==1 for y in range(12,15) for x in range(33,36)))
+
+    def test_classic_battlefield_has_dirt_routes_and_resources(self):
+        opts=MapGenerationOptions(seed=42,classic_battlefield=True,water_percent=0,forest_percent=34,mountain_percent=5,quality_attempts=2)
+        g=ProceduralMapGenerator(64,64,opts).generate()
+        self.assertTrue(any(0x30<=t<=0x3f for t in g.terrain))
+        self.assertTrue(any(t>>8==4 for t in g.terrain))
+        self.assertTrue(g.counts["connected_starts"])
+        self.assertFalse(any(t>>8==2 for t in g.terrain))

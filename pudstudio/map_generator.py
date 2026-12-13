@@ -24,7 +24,6 @@ from .terrain_autotile import (
     material_path,
     spaced_material_distance,
     spaced_material_path,
-    repair_water_ground_bands,
 )
 
 
@@ -92,6 +91,7 @@ class MapGenerationOptions:
     natural_clearings: int = 3
     compact_shores: bool = True
     playable_bases: bool = True
+    classic_battlefield: bool = False
 
 
 @dataclass(frozen=True)
@@ -2148,13 +2148,114 @@ class ProceduralMapGenerator:
                 for nx in range(max(0,cx-1),min(w-1,cx+1)):
                     pending.append((nx,ny))
 
-    def _terrain(self) -> list[int]:
+    def _remove_tiny_water_fragments(self) -> int:
+        removed=0
+        for component in self._water_components():
+            if len(component)>=9 or any(i in self.protected_terrain or self.occupancy[i] for i in component):
+                continue
+            for i in component:
+                self.grid[i]=self.options.base_material
+            removed+=len(component)
+        return removed
+
+    def _classic_battlefield_layout(self, starts):
+        """Shape a central contested feature and side passages, not random blobs."""
+        if len(starts)<2 or min(self.width,self.height)<48:
+            return
+        cx,cy=self.width//2,self.height//2
+        span=max(5,min(self.width,self.height)//9)
+        # For a duel the feature lies across the axis between the bases.
+        a,b=starts[0],starts[1]
+        dx,dy=b[0]-a[0],b[1]-a[1]
+        length=max(1,math.hypot(dx,dy))
+        nx,ny=-dy/length,dx/length
+        for step in range(-span,span+1):
+            x=round(cx+nx*step);y=round(cy+ny*step)
+            if self._near_any_start(x,y,starts,extra=4):continue
+            self._draw_disk(x,y,max(2,span//3),"mountains")
+        # Two flanks allow armies to approach the center from either direction.
+        if self.options.connect_paths or self.options.guarantee_connected_starts:
+            for sign in (-1,1):
+                flank=(max(2,min(self.width-3,round(cx+nx*sign*(span+6)))),
+                       max(2,min(self.height-3,round(cy+ny*sign*(span+6)))))
+                for start in starts:
+                    self._draw_line(start,flank,max(3,self.options.path_width),self.options.base_material)
+
+    def _classic_dirt_routes(self, lattice, starts):
+        """Add deliberate mud clearings and branching tracks on safe ground only."""
+        if not starts:return
+        h,w=len(lattice),len(lattice[0])
+        # Keep a light-ground buffer next to forest/dark ground and preserve
+        # the audited water and rock transitions. Mud is walkable in MTXM.
+        old=[r[:] for r in lattice]
+        def safe(x,y):
+            return all(old[yy][xx]=="light_ground"
+                       for yy in range(max(0,y-1),min(h,y+2))
+                       for xx in range(max(0,x-1),min(w,x+2)))
+        paint=set()
+        def disk(cx,cy,r):
+            for y in range(max(0,cy-r),min(h,cy+r+1)):
+                for x in range(max(0,cx-r),min(w,cx+r+1)):
+                    if (x-cx)**2+(y-cy)**2<=r*r and safe(x,y):
+                        paint.add((x,y))
+        for sx,sy in starts:
+            disk(sx,sy,5)
+        # Follow actual walkable ground, routing around the central ridge.
+        from collections import deque
+        ground={(x,y) for y,row in enumerate(old) for x,v in enumerate(row) if v=="light_ground"}
+        root=min(ground,key=lambda p: self._distance_sq(p,starts[0])) if ground else None
+        if root:
+            parent={root:None};q=deque([root])
+            while q:
+                x,y=q.popleft()
+                for dx,dy in ((-1,-1),(1,-1),(-1,1),(1,1),(-1,0),(1,0),(0,-1),(0,1)):
+                    n=(x+dx,y+dy)
+                    if dx and dy and ((x+dx,y) not in ground or (x,y+dy) not in ground):
+                        continue
+                    if n in ground and n not in parent:
+                        parent[n]=(x,y);q.append(n)
+            for target in starts[1:]:
+                point=min(parent,key=lambda p:self._distance_sq(p,target))
+                while point is not None:
+                    x,y=point
+                    disk(x,y,3 if math.sin(x*.28+y*.31)>0.2 else 2)
+                    point=parent[point]
+        for x,y in paint:lattice[y][x]="light_coast"
+
+    def _terrain(self, starts=None) -> list[int]:
         lattice = lattice_from_material_grid(self.grid, self.width, self.height, self.options.base_material)
         legalize_lattice(lattice)
         # The center-cell normalization alone cannot see partial/half-water tile
         # artwork. Rebuild and lock the complete shoreline chain on the corner
         # lattice before choosing tile IDs so dark mud never touches half-water.
-        repair_water_ground_bands(lattice, compact=self.options.compact_shores)
+        # Remove stale coast nodes before rebuilding. The old raw mud ring
+        # may survive after the water core shrinks and produce a second ring.
+        from .terrain_autotile import _octile_distances
+        h,w=len(lattice),len(lattice[0])
+        water={(x,y) for y,row in enumerate(lattice) for x,v in enumerate(row) if v in WATER_MATERIALS}
+        rock={(x,y) for y,row in enumerate(lattice) for x,v in enumerate(row) if v=="mountains"}
+        if water:
+            # Rebuild from the entire water footprint, not only the dark
+            # cores, so small independent lakes have their own contour.
+            outside=_octile_distances(water,w,h,max_cost=56)
+            rock_near=_octile_distances(rock,w,h,max_cost=28)
+            for y,row in enumerate(lattice):
+                for x,v in enumerate(row):
+                    if v in WATER_MATERIALS:
+                        continue
+                    d=outside.get((x,y),9999)
+                    if d<=14:
+                        row[x]="dark_coast"
+                    elif d<=28 or (not self.options.compact_shores and d<=42):
+                        row[x]="light_coast"
+                    elif d<=42 or (not self.options.compact_shores and d<=56):
+                        row[x]="light_ground"
+                    elif v in COAST_MATERIALS and (x,y) not in rock_near:
+                        row[x]="light_ground"
+            lock=set(water)|{p for p,d in outside.items() if d<=14}
+            legalize_lattice(lattice,locked=lock,passes=8)
+        if self.options.classic_battlefield:
+            self._classic_dirt_routes(lattice,starts or [])
         if self.atlas is None or getattr(self.atlas, 'era', 0) in (0, 1):
             self._repair_generated_water_corners(lattice)
         result: list[int] = []
@@ -2244,6 +2345,8 @@ class ProceduralMapGenerator:
         self._paint_blobs("mountains", self.options.mountain_percent, self.options.mountain_blob_size, starts, LAND_MATERIALS)
         self._paint_blobs("dark_ground", self.options.dark_ground_percent, self.options.dark_ground_blob_size, starts, {base, "light_ground"})
         realism_stats = self._world_realism_pass(starts)
+        if self.options.classic_battlefield:
+            self._classic_battlefield_layout(starts)
         self._protect_existing_objects()
 
         self._connect_starts(starts)
@@ -2321,6 +2424,8 @@ class ProceduralMapGenerator:
             if mine:
                 units.append(mine)
                 expansions.append(mine)
+        if self._remove_tiny_water_fragments():
+            self._normalize_feature_edges()
         water_body_count, water_bodies_with_oil = self._place_oil_patches(units)
         for _ in range(max(0, self.options.critters)):
             critter = self._place_random(0x39, 15, 0)
@@ -2331,7 +2436,7 @@ class ProceduralMapGenerator:
         self._repair_connectivity(starts)
         self._reserve_land_route_network(starts)
         self._ensure_starting_forests(starts)
-        terrain = self._terrain()
+        terrain = self._terrain(starts)
         connected = self._final_tile_connectivity(terrain, starts)
         score, player_metrics, warnings = self._evaluate_quality(starts, player_mines, connected)
         playability = audit_playability(self.width,self.height,terrain,starts,

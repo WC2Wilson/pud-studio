@@ -3085,6 +3085,13 @@ class PUDStudio(tk.Tk):
             return widget
 
         preset_values = {
+            "Classic BNE Battlefield": {
+                "players":"2","humans":"1","style":"Balanced natural","asymmetry":"25","roughness":"45",
+                "layout":"Ring","path_style":"Winding network","loops":"1","fairness":"Competitive",
+                "quality":"3","water":"0","forest":"34","start_forest":"48","forest_distance":"12","mountains":"5","dark":"4",
+                "mines":"1","neutral_mines":"3","paths":True,"guarantee":True,"oil":"0","oil_body":"0",
+                "realism":"80","cohesion":"85","clearings":"3",
+            },
             "Playable Skirmish": {
                 "players": "2", "humans": "1", "style": "Balanced natural", "asymmetry": "30", "roughness": "45",
                 "layout": "Random balanced", "path_style": "Winding network", "loops": "1", "fairness": "Competitive",
@@ -3141,6 +3148,7 @@ class PUDStudio(tk.Tk):
         # Extra procedural-object defaults keep old presets readable while giving
         # each preset a useful starting personality.
         preset_extras = {
+            "Classic BNE Battlefield": dict(base="None",combat="0",variance="0",landmarks="0",ruins="0"),
             "Playable Skirmish": dict(base="Economy", combat="0", variance="0", landmarks="0", ruins="0"),
             "Asymmetric Competitive": dict(base="Economy", combat="0", variance="0", landmarks="1", ruins="1"),
             "Asymmetric FFA": dict(base="Hall only", combat="2", variance="12", landmarks="2", ruins="2"),
@@ -3183,6 +3191,11 @@ class PUDStudio(tk.Tk):
             natural_clearings_var.set(values.get("clearings", "3"))
             extras = preset_extras[preset_var.get()]
             base_style_var.set(extras["base"])
+            if preset_var.get()=="Classic BNE Battlefield":
+                workers_var.set("0")
+                clear_var.set("8")
+                path_width_var.set("3")
+                margin_var.set("12")
             if preset_var.get()=="Playable Skirmish":
                 workers_var.set("4")
                 clear_var.set("9")
@@ -3748,6 +3761,7 @@ class PUDStudio(tk.Tk):
                     extra_path_loops=parse_int(path_loops_var, "Extra path loops", 0, 8),
                     guarantee_connected_starts=guarantee_connectivity_var.get(),
                     playable_bases=playable_bases_var.get(),
+                    classic_battlefield=preset_var.get()=="Classic BNE Battlefield",
                     fairness_mode=fairness_var.get(),
                     quality_attempts=parse_int(quality_attempts_var, "Quality generation passes", 1, 12),
                 )

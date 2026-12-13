@@ -25,3 +25,5 @@ Playability update:
 - Candidate selection prioritizes fewer critical playability issues.
 
 Open battlefield update: more open Skirmish terrain, larger water basins, wider routes and minimum naval maneuvering room for automatic oil deposits.
+
+Classic BNE Battlefield: original-map-inspired branching dirt routes, central ridges, forest-defined regions and start markers. Generated shorelines are rebuilt from all water bodies to avoid detached mud rings. Tiny unoccupied puddles removed.
