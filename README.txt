@@ -1,9 +1,9 @@
-PUD Studio 0.42 Development Preview
+PUD Studio 0.42 Professional Beta
 =================================
 
 PUD Studio is a professional Warcraft II .PUD map editor and reverse-engineering workbench.
 
-0.42 PREVIEW: See CHANGELOG_0_42.txt for the new generator and light-coast fixes.
+0.42: Eight-player Classic BNE Battlefield default, playable expansions, local smart terrain painting, safe tileset switching and PNG clipboard export. See CHANGELOG_0_42.txt.
 
 QUICK START
 -----------
@@ -49,7 +49,7 @@ EXISTING MAJOR FEATURES
 - Remastered HD terrain and unit/building display using the user's installed game assets.
 - Independent map width/height from 1 through 256.
 - Smart Terrain, Solid Material, and Raw Tile editing.
-- Terrain Fill, Rectangle, Picker, natural variants, movement synchronization, terrain repair.
+- Terrain Fill, Rectangle, Picker, natural variants, movement synchronization.
 - Searchable object palette, placement checks, multi-select, drag/drop, copy/paste/duplicate/delete.
 - Mini map with exact terrain/sprites and buildability heat map.
 - Players, starting resources, AI profiles.
@@ -64,6 +64,7 @@ SHORTCUTS
 Ctrl+1              Terrain mode
 Ctrl+2              Units & Buildings mode
 Ctrl+G              Generate World
+Ctrl+Shift+C        Copy full map PNG to clipboard
 F5                  Refresh validation
 Ctrl+Mouse Wheel    Zoom
 Shift+Mouse Wheel   Horizontal pan

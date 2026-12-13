@@ -100,7 +100,7 @@ from .terrain_region import TerrainRegion
 
 
 APP_VERSION = "0.42"
-APP_CHANNEL = "Development Preview"
+APP_CHANNEL = "Professional Beta"
 APP_TITLE = f"PUD Studio {APP_VERSION} {APP_CHANNEL}"
 
 UI_BACKGROUND = "#15191f"

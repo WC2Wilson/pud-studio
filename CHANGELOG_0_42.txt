@@ -1,4 +1,4 @@
-PUD Studio 0.42 - Generator Development Preview
+PUD Studio 0.42 - Professional Beta
 
 - Light-mud shore generation follows the stock PUD shoreline adjacency pattern.
 - Compact shores by default; optional wider shores.
@@ -11,7 +11,7 @@ PUD Studio 0.42 - Generator Development Preview
 - Same-owner start markers inside Town Halls no longer trigger false overlap warnings.
 - Regression tests for shorelines, determinism, final connectivity, preview, undo and cancellation.
 
-Local development preview; not yet a public GitHub release.
+Public Windows x86 portable release. Test finished maps in Warcraft II before distribution.
 Extract all files and launch PUDStudio.exe. Warcraft II game artwork is not bundled.
 
 Water hotfix: generated seas use all four stock water variants; mine and oil values snap to valid increments.

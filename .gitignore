@@ -8,3 +8,12 @@ build/
 *.spec
 .DS_Store
 Thumbs.db
+
+.release-venv/
+*-build/
+*-dist/
+*-check/
+generator-diagnostics/
+*-gui-test.log
+build_*_zip.py
+!build_release_zip.py

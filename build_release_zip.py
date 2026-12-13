@@ -7,7 +7,7 @@ import struct
 ROOT = Path(__file__).resolve().parent
 DIST = ROOT / "dist"
 EXE = DIST / "PUDStudio.exe"
-ARCHIVE = DIST / "PUDStudio-v0.41.0-Windows-x86.zip"
+ARCHIVE = DIST / "PUDStudio-v0.42.0-Windows-x86.zip"
 
 def digest(data):
     return sha256(data).hexdigest()
@@ -21,10 +21,10 @@ def main():
         "PUDStudio.exe": exe,
         "README.txt": (ROOT / "README.txt").read_bytes(),
         "README.md": (ROOT / "README.md").read_bytes(),
-        "CHANGELOG_0_41.txt": (ROOT / "CHANGELOG_0_41.txt").read_bytes(),
+        "CHANGELOG_0_42.txt": (ROOT / "CHANGELOG_0_42.txt").read_bytes(),
         "NOTICE.txt": (ROOT / "NOTICE.txt").read_bytes(),
         "START_HERE.txt": (
-            "PUD Studio 0.41 Professional Beta - Portable Windows x86\r\n"
+            "PUD Studio 0.42 Professional Beta - Portable Windows x86\r\n"
             "Extract ALL files into a writable folder. Double-click PUDStudio.exe.\r\n"
             "No Python installation is required. Press F1 for offline help.\r\n"
             "For HD graphics, configure your installed Warcraft II Remastered x86 game folder.\r\n"
