@@ -2038,6 +2038,36 @@ class ProceduralMapGenerator:
         dominant = max(sorted(unique), key=corners.count)
         return self.FALLBACK_TILES.get("light_coast" if dominant == "dark_coast" else dominant, 0x50)
 
+    @staticmethod
+    def _repair_generated_water_corners(lattice: list[list[str]]) -> None:
+        # Forest/Winter HD 0x0160 and 0x0161 share artwork whose
+        # dark/light corners do not match the three-dark-corner mask.
+        # Avoid this shape in generated PUDs by adjusting the actual
+        # shared corner lattice, not by substituting a mismatched tile.
+        # Each edit only changes dark water into light water; both
+        # have identical movement flags. No shoreline cells are changed.
+        from collections import deque
+        h, w = len(lattice), len(lattice[0])
+        bad = ("dark_water", "dark_water", "dark_water", "light_water")
+        pending = deque((x,y) for y in range(h-1) for x in range(w-1))
+        while pending:
+            x,y = pending.popleft()
+            corners = (lattice[y][x],lattice[y][x+1],lattice[y+1][x],lattice[y+1][x+1])
+            if corners != bad:
+                continue
+            # Remove either the upper-right or lower-left protrusion,
+            # preferring the less-connected dark-water node.
+            def support(p):
+                cx,cy = p
+                return sum(lattice[ny][nx]=="dark_water"
+                           for ny in range(max(0,cy-1),min(h,cy+2))
+                           for nx in range(max(0,cx-1),min(w,cx+2)))
+            cx,cy = min(((x+1,y),(x,y+1)),key=support)
+            lattice[cy][cx] = "light_water"
+            for ny in range(max(0,cy-1),min(h-1,cy+1)):
+                for nx in range(max(0,cx-1),min(w-1,cx+1)):
+                    pending.append((nx,ny))
+
     def _terrain(self) -> list[int]:
         lattice = lattice_from_material_grid(self.grid, self.width, self.height, self.options.base_material)
         legalize_lattice(lattice)
@@ -2045,6 +2075,8 @@ class ProceduralMapGenerator:
         # artwork. Rebuild and lock the complete shoreline chain on the corner
         # lattice before choosing tile IDs so dark mud never touches half-water.
         repair_water_ground_bands(lattice, compact=self.options.compact_shores)
+        if self.atlas is None or getattr(self.atlas, 'era', 0) in (0, 1):
+            self._repair_generated_water_corners(lattice)
         result: list[int] = []
         for y in range(self.height):
             for x in range(self.width):
@@ -2074,6 +2106,11 @@ class ProceduralMapGenerator:
                         n = (n * 0x45d9f3b) & 0xffffffff
                         n ^= n >> 16
                         tile = variants[n % len(variants)]
+                # The second 0x0130 variant has the correct single-dark
+                # lower-left corner in both affected HD tilesets.
+                if tile == 0x130 and (self.atlas is None or getattr(self.atlas,"era",0) in (0,1)):
+                    if self.atlas is None or self.atlas.can_decode(0x131):
+                        tile = 0x131
                 if 0x40 <= tile <= 0x4F or tile >> 8 == 3:
                     tile = self.atlas.choose_solid("light_coast", x, y, False) if self.atlas else 0x30
                 result.append(tile)

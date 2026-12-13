@@ -49,3 +49,22 @@ class GeneratedCoastTests(unittest.TestCase):
             result=mutate_generation_values(current,seed+100,"Balanced",intensity=25)
             self.assertEqual(result["gold_amount"] % 2500,0)
             self.assertEqual(result["oil_amount"] % 2500,0)
+
+    def test_generated_water_avoids_broken_hd_transition(self):
+        for seed in (1,42,2026):
+            result=ProceduralMapGenerator(64,64,MapGenerationOptions(seed=seed,water_percent=35)).generate()
+            self.assertFalse(any(t in (0x160,0x161,0x130) for t in result.terrain))
+            self.assertTrue(any(t>>8==1 for t in result.terrain))
+            self.assertTrue(any(0x20<=t<=0x23 for t in result.terrain))
+            self.assertTrue(any(t>>8==2 for t in result.terrain))
+
+    def test_repair_changes_only_water_nodes_and_is_idempotent(self):
+        grid=[["dark_water","dark_water","light_water"],
+              ["dark_water","light_water","light_water"],
+              ["dark_water","dark_water","light_water"],
+              ["light_coast","light_coast","light_ground"]]
+        ProceduralMapGenerator._repair_generated_water_corners(grid)
+        self.assertEqual(grid[-1],["light_coast","light_coast","light_ground"])
+        before=[r[:] for r in grid]
+        ProceduralMapGenerator._repair_generated_water_corners(grid)
+        self.assertEqual(grid,before)
