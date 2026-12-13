@@ -56,6 +56,7 @@ from .game_assets import (
     GameAssetManager,
     GameTileset,
 )
+from .image_clipboard import copy_image
 from .image_tiles import GraphicTileMatcher, PLAYABILITY_PROFILES
 from .map_generator import MapGenerationOptions, ProceduralMapGenerator
 from .generator_randomize import (
@@ -940,6 +941,7 @@ class PUDStudio(tk.Tk):
         file_menu.add_separator()
         file_menu.add_command(label="Import Graphic as Game Tiles…", command=self.import_graphic_as_tiles)
         file_menu.add_command(label="Export Full Map PNG…", command=self.export_map_png)
+        file_menu.add_command(label="Export Map PNG to Clipboard", accelerator="Ctrl+Shift+C", command=self.export_map_png_to_clipboard)
         file_menu.add_separator()
         file_menu.add_command(label="Exit", command=self.on_exit)
         menu.add_cascade(label="File", menu=file_menu)
@@ -1073,6 +1075,7 @@ class PUDStudio(tk.Tk):
         self.bind_all("<Control-o>", lambda _e: self.open_dialog())
         self.bind_all("<Control-s>", lambda _e: self.save())
         self.bind_all("<Control-Shift-S>", lambda _e: self.save_as())
+        self.bind_all("<Control-Shift-C>", lambda _e: self.export_map_png_to_clipboard())
         self.bind_all("<Control-z>", lambda _e: self.undo())
         self.bind_all("<Control-y>", lambda _e: self.redo())
         self.bind_all("<Control-c>", self._shortcut_copy)
@@ -1585,6 +1588,7 @@ class PUDStudio(tk.Tk):
         ttk.Button(quick, text="Repair Terrain & Shores", command=self.repair_smart_terrain).pack(fill="x", padx=6, pady=4)
         ttk.Button(quick, text="Validate Map", command=self.run_validation).pack(fill="x", padx=6, pady=4)
         ttk.Button(quick, text="Export Map PNG", command=self.export_map_png).pack(fill="x", padx=6, pady=4)
+        ttk.Button(quick, text="Export Map PNG to Clipboard", command=self.export_map_png_to_clipboard).pack(fill="x", padx=6, pady=4)
 
         self.refresh_object_palette()
         self._edit_mode_changed()
@@ -6624,43 +6628,65 @@ class PUDStudio(tk.Tk):
             "Terrain is decoded only from Warcraft II Remastered HD PNG/JSON atlases. CV4/VX4 files are lookup tables only; failed HD validation is reported instead of using classic graphics.",
         )
 
-    def export_map_png(self):
+    def _can_export_map_image(self):
         if not self.pud:
-            return
+            return False
         if not self.atlas:
             messagebox.showerror(
                 "Game tiles not loaded",
                 "Configure the Warcraft II Remastered x86 folder before exporting terrain. PUD Studio requires verified Remastered HD PNG/JSON terrain art.",
             )
+            return False
+        return True
+
+    def _render_full_map_image(self):
+        """Shared full-resolution renderer for PNG files and clipboard."""
+        image = render_layer(self.pud, "Terrain", 32, self.atlas).convert("RGBA")
+        from PIL import ImageDraw
+        draw = ImageDraw.Draw(image)
+        for unit in self.pud.units:
+            footprint_w, footprint_h = self._object_footprint(unit.type_id)
+            x0, y0 = unit.x * 32, unit.y * 32
+            x1, y1 = (unit.x + footprint_w) * 32, (unit.y + footprint_h) * 32
+            sprite = self.unit_asset_manager.image_for(unit.type_id, max(32, max(footprint_w, footprint_h) * 32 - 4), owner=unit.owner)
+            if sprite is not None:
+                shown = sprite.copy()
+                shown.thumbnail((max(1, x1 - x0 - 4), max(1, y1 - y0 - 4)), Image.Resampling.LANCZOS)
+                px = int((x0 + x1 - shown.width) / 2)
+                py = int((y0 + y1 - shown.height) / 2)
+                image.alpha_composite(shown, (px, py))
+            else:
+                color = player_color(unit.owner)
+                draw.ellipse((x0 + 4, y0 + 4, x0 + 24, y0 + 24), fill=color, outline="black")
+            draw.rectangle((x0 + 1, y0 + 1, x1 - 1, y1 - 1), outline=player_color(unit.owner), width=2)
+            if unit.is_resource_node:
+                draw.text((x0 + 4, y1 - 14), f"{unit.resource_amount:,}", fill="#ffe46b", stroke_width=2, stroke_fill="#000000")
+        return image.convert("RGB")
+
+    def export_map_png(self):
+        if not self._can_export_map_image():
             return
         path = filedialog.asksaveasfilename(defaultextension=".png", filetypes=(("PNG", "*.png"),))
         if not path:
             return
         try:
-            image = render_layer(self.pud, "Terrain", 32, self.atlas).convert("RGBA")
-            from PIL import ImageDraw
-            draw = ImageDraw.Draw(image)
-            for unit in self.pud.units:
-                footprint_w, footprint_h = self._object_footprint(unit.type_id)
-                x0, y0 = unit.x * 32, unit.y * 32
-                x1, y1 = (unit.x + footprint_w) * 32, (unit.y + footprint_h) * 32
-                sprite = self.unit_asset_manager.image_for(unit.type_id, max(32, max(footprint_w, footprint_h) * 32 - 4), owner=unit.owner)
-                if sprite is not None:
-                    shown = sprite.copy()
-                    shown.thumbnail((max(1, x1 - x0 - 4), max(1, y1 - y0 - 4)), Image.Resampling.LANCZOS)
-                    px = int((x0 + x1 - shown.width) / 2)
-                    py = int((y0 + y1 - shown.height) / 2)
-                    image.alpha_composite(shown, (px, py))
-                else:
-                    color = player_color(unit.owner)
-                    draw.ellipse((x0 + 4, y0 + 4, x0 + 24, y0 + 24), fill=color, outline="black")
-                draw.rectangle((x0 + 1, y0 + 1, x1 - 1, y1 - 1), outline=player_color(unit.owner), width=2)
-                if unit.is_resource_node:
-                    draw.text((x0 + 4, y1 - 14), f"{unit.resource_amount:,}", fill="#ffe46b", stroke_width=2, stroke_fill="#000000")
-            image.convert("RGB").save(path)
+            self._render_full_map_image().save(path)
             self.status_var.set(f"Exported {Path(path).name} with terrain and available real object images.")
         except Exception as exc:
             messagebox.showerror("Export failed", str(exc))
+
+    def export_map_png_to_clipboard(self):
+        if not self._can_export_map_image():
+            return
+        try:
+            self.status_var.set("Rendering full map for clipboard...")
+            self.update_idletasks()
+            image = self._render_full_map_image()
+            formats = copy_image(image, self.winfo_id())
+            self.status_var.set(f"Copied full map ({image.width} x {image.height}) to clipboard [{', '.join(formats)}]. Paste with Ctrl+V.")
+        except Exception as exc:
+            self.status_var.set("Map clipboard export failed.")
+            messagebox.showerror("Clipboard export failed", str(exc))
 
     def roundtrip_test(self):
         if not self.pud:
