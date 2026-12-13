@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass, replace
 import math
 import random
@@ -1967,7 +1968,7 @@ class ProceduralMapGenerator:
     def _distance_to_mask(self, mask: set[int], restrict: Optional[set[int]] = None) -> list[int]:
         infinity = self.width + self.height + 100
         distances = [infinity] * (self.width * self.height)
-        queue = __import__("collections").deque()
+        queue = deque()
         for idx in mask:
             if 0 <= idx < len(distances):
                 distances[idx] = 0

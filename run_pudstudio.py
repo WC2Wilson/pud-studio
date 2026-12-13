@@ -6,6 +6,8 @@ def release_self_test() -> int:
     """Fast, non-GUI verification used by the Windows release builder."""
     try:
         import tkinter  # noqa: F401
+        import secrets
+        assert 0 <= secrets.randbelow(2**31) < 2**31
         from PIL import Image, ImageTk  # noqa: F401
         from pudstudio.pud_studio import ASSET_DIR, DEFAULT_DIR
 
@@ -22,6 +24,10 @@ def release_self_test() -> int:
 
 if __name__ == "__main__" and "--release-self-test" in sys.argv:
     raise SystemExit(release_self_test())
+
+if __name__ == "__main__" and "--release-gui-test" in sys.argv:
+    from pudstudio.release_gui_test import run
+    raise SystemExit(run())
 
 from pudstudio.pud_studio import main
 

@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import secrets
+import time
 import struct
 import sys
 import queue
@@ -3016,7 +3018,7 @@ class PUDStudio(tk.Tk):
         height_var = tk.StringVar(value="128")
         era_var = tk.StringVar(value=self._era_combo_text(self.pud.era))
         description_var = tk.StringVar(value=self.pud.description or "Generated PUD Studio map")
-        seed_var = tk.StringVar(value=str(__import__("secrets").randbelow(2**31)))
+        seed_var = tk.StringVar(value=str(secrets.randbelow(2**31)))
 
         base_var = tk.StringVar(value=MATERIAL_LABELS["light_ground"])
         water_var = tk.StringVar(value="12")
@@ -3405,7 +3407,7 @@ class PUDStudio(tk.Tk):
         )
         target_combo.grid(row=0, column=1, sticky="ew", padx=8, pady=5)
         entry(target, 0, 2, "Seed", seed_var)
-        ttk.Button(target, text="New Seed", command=lambda: seed_var.set(str(__import__('time').time_ns() & 0x7FFFFFFF))).grid(row=0, column=4, padx=8, pady=5)
+        ttk.Button(target, text="New Seed", command=lambda: seed_var.set(str(time.time_ns() & 0x7FFFFFFF))).grid(row=0, column=4, padx=8, pady=5)
         ttk.Label(target, text="Width:").grid(row=1, column=0, sticky="w", padx=8, pady=5)
         width_combo = ttk.Combobox(target, state="readonly", textvariable=width_var, values=MAP_SIZE_VALUES, width=12)
         width_combo.grid(row=1, column=1, sticky="w", padx=8, pady=5)
@@ -3701,7 +3703,7 @@ class PUDStudio(tk.Tk):
             ttk.Button(actions, text="Apply this world", style="Accent.TButton", command=accept).pack(side="right", padx=4)
             ttk.Button(actions, text="Back to settings", command=preview.destroy).pack(side="right", padx=4)
             def reroll():
-                seed_var.set(str(__import__("time").time_ns() & 0x7FFFFFFF))
+                seed_var.set(str(time.time_ns() & 0x7FFFFFFF))
                 preview.destroy()
             ttk.Button(actions, text="New seed", command=reroll).pack(side="left", padx=4)
             preview.wait_window()
@@ -7656,7 +7658,7 @@ class PUDStudio(tk.Tk):
         amount_var = tk.StringVar(value="60000")
         minimum_var = tk.StringVar(value="25000")
         maximum_var = tk.StringVar(value="100000")
-        seed_var = tk.StringVar(value=str(__import__('time').time_ns() & 0x7FFFFFFF))
+        seed_var = tk.StringVar(value=str(time.time_ns() & 0x7FFFFFFF))
         replacement_type_var = tk.StringVar(value="0x00 — " + self.unit_names.get(0, "Unknown / reserved"))
         arrange_var = tk.StringVar(value="Align Top")
         grid_columns_var = tk.StringVar(value="4")
