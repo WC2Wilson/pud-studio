@@ -3022,7 +3022,7 @@ class PUDStudio(tk.Tk):
         generation_style_var = tk.StringVar(value="Asymmetric natural")
         asymmetry_var = tk.StringVar(value="65")
         roughness_var = tk.StringVar(value="55")
-        preset_var = tk.StringVar(value="Asymmetric Competitive")
+        preset_var = tk.StringVar(value="Playable Skirmish")
         randomizer_profile_var = tk.StringVar(value="Balanced")
         mutation_intensity_var = tk.StringVar(value="25")
 
@@ -3063,6 +3063,7 @@ class PUDStudio(tk.Tk):
         fairness_var = tk.StringVar(value="Competitive")
         quality_attempts_var = tk.StringVar(value="3")
         guarantee_connectivity_var = tk.BooleanVar(value=True)
+        playable_bases_var = tk.BooleanVar(value=True)
 
         sections = {}
         def jump_to(frame):
@@ -3084,6 +3085,13 @@ class PUDStudio(tk.Tk):
             return widget
 
         preset_values = {
+            "Playable Skirmish": {
+                "players": "2", "humans": "1", "style": "Balanced natural", "asymmetry": "30", "roughness": "45",
+                "layout": "Random balanced", "path_style": "Winding network", "loops": "1", "fairness": "Competitive",
+                "quality": "3", "water": "8", "forest": "30", "start_forest": "48", "forest_distance": "12", "mountains": "4", "dark": "5",
+                "mines": "1", "neutral_mines": "3", "paths": True, "guarantee": True, "oil": "0", "oil_body": "1",
+                "realism": "85", "cohesion": "85", "clearings": "3",
+            },
             "Asymmetric Competitive": {
                 "players": "2", "humans": "1", "style": "Asymmetric natural", "asymmetry": "65", "roughness": "55",
                 "layout": "Asymmetric random", "path_style": "Winding network", "loops": "1", "fairness": "Competitive",
@@ -3133,6 +3141,7 @@ class PUDStudio(tk.Tk):
         # Extra procedural-object defaults keep old presets readable while giving
         # each preset a useful starting personality.
         preset_extras = {
+            "Playable Skirmish": dict(base="Economy", combat="0", variance="0", landmarks="0", ruins="0"),
             "Asymmetric Competitive": dict(base="Economy", combat="0", variance="0", landmarks="1", ruins="1"),
             "Asymmetric FFA": dict(base="Hall only", combat="2", variance="12", landmarks="2", ruins="2"),
             "Wild Asymmetric": dict(base="Random", combat="3", variance="35", landmarks="5", ruins="6"),
@@ -3174,6 +3183,10 @@ class PUDStudio(tk.Tk):
             natural_clearings_var.set(values.get("clearings", "3"))
             extras = preset_extras[preset_var.get()]
             base_style_var.set(extras["base"])
+            if preset_var.get()=="Playable Skirmish":
+                workers_var.set("4")
+                clear_var.set("9")
+                path_width_var.set("3")
             combat_units_var.set(extras["combat"])
             resource_variance_var.set(extras["variance"])
             landmarks_var.set(extras["landmarks"])
@@ -3478,6 +3491,7 @@ class PUDStudio(tk.Tk):
         ttk.Combobox(quality, state="readonly", textvariable=fairness_var, values=("Competitive", "Balanced", "Wild"), width=20).grid(row=0, column=1, sticky="ew", padx=8, pady=5)
         entry(quality, 0, 2, "Quality generation passes", quality_attempts_var)
         ttk.Checkbutton(quality, text="Guarantee land connectivity between player starts", variable=guarantee_connectivity_var).grid(row=1, column=0, columnspan=4, sticky="w", padx=8, pady=5)
+        ttk.Checkbutton(quality,text="Playable bases: larger clearings, wide routes and contested expansions",variable=playable_bases_var).grid(row=3,column=0,columnspan=4,sticky="w",padx=8,pady=5)
         ttk.Label(quality, text="Competitive/Balanced modes repair missing player mines and select the best map from multiple deterministic passes. Wild mode permits deliberate imbalance.", wraplength=850, justify="left").grid(row=2, column=0, columnspan=4, sticky="w", padx=8, pady=5)
 
         starting = section("Starting player resources")
@@ -3615,18 +3629,16 @@ class PUDStudio(tk.Tk):
             summary = f"{len(result.starts)} players  |  {result.counts.get('gold_mines',0)} gold mines  |  {result.counts.get('oil_patches',0)} oil patches  |  Land routes: {'connected' if result.counts.get('connected_starts') else 'not all connected'}"
             ttk.Label(frame, text=summary, wraplength=620).pack(anchor="w", pady=4)
             ttk.Label(frame, text="Legend: numbered circles = player starts | yellow squares = gold | blue squares = oil", wraplength=620).pack(anchor="w")
-            if result.player_metrics:
-                stats = ttk.Frame(frame)
-                stats.pack(fill="x", pady=6)
-                ttk.Label(stats, text="Player", width=10).grid(row=0,column=0,sticky="w")
-                ttk.Label(stats, text="Buildable area", width=16).grid(row=0,column=1,sticky="w")
-                ttk.Label(stats, text="Nearby mines", width=15).grid(row=0,column=2,sticky="w")
-                ttk.Label(stats, text="Closest mine", width=14).grid(row=0,column=3,sticky="w")
-                for i,(area,mines,distance) in enumerate(result.player_metrics,1):
-                    ttk.Label(stats,text=f"P{i}").grid(row=i,column=0,sticky="w")
-                    ttk.Label(stats,text=str(area)).grid(row=i,column=1,sticky="w")
-                    ttk.Label(stats,text=str(mines)).grid(row=i,column=2,sticky="w")
-                    ttk.Label(stats,text=f"{distance} tiles" if distance>=0 else "None").grid(row=i,column=3,sticky="w")
+            if result.playability:
+                ttk.Label(frame,text=f"Playability audit: {result.critical_issues} critical issues | {result.counts.get('expansion_mines',0)} neutral expansion mines",style="Header.TLabel").pack(anchor="w",pady=(5,0))
+                stats=ttk.Frame(frame)
+                stats.pack(fill="x",pady=5)
+                for col,(label,width_) in enumerate((("Player",7),("Free sites",10),("Gold access",12),("Gold walk",10),("Lumber",9),("Exits",7),("Routes",8),("Expansions",10))):
+                    ttk.Label(stats,text=label,width=width_).grid(row=0,column=col,sticky="w")
+                for i,row in enumerate(result.playability,1):
+                    vals=(f"P{i}",str(row.building_sites),str(row.reachable_mines),str(row.mine_walk) if row.mine_walk>=0 else "-",str(row.reachable_trees),str(row.exit_tiles),f"{row.connected_players}/{len(result.starts)}",str(row.reachable_expansions))
+                    for col,value in enumerate(vals):
+                        ttk.Label(stats,text=value).grid(row=i,column=col,sticky="w")
             warnings = [w for w in result.warnings if not w.startswith("Quality pass")]
             if warnings:
                 ttk.Label(frame, text="Warnings: " + " | ".join(warnings), wraplength=620, justify="left").pack(anchor="w", pady=4)
@@ -3733,6 +3745,7 @@ class PUDStudio(tk.Tk):
                     path_style=path_style_var.get(),
                     extra_path_loops=parse_int(path_loops_var, "Extra path loops", 0, 8),
                     guarantee_connected_starts=guarantee_connectivity_var.get(),
+                    playable_bases=playable_bases_var.get(),
                     fairness_mode=fairness_var.get(),
                     quality_attempts=parse_int(quality_attempts_var, "Quality generation passes", 1, 12),
                 )
@@ -3888,6 +3901,7 @@ class PUDStudio(tk.Tk):
         dialog.protocol("WM_DELETE_WINDOW", close_generator)
         generate_button = ttk.Button(buttons, text="Preview & Generate", style="Accent.TButton", command=generate)
         generate_button.pack(side="right", padx=4)
+        apply_preset()
         dialog.wait_window()
 
     def push_undo(self):

@@ -27,6 +27,8 @@ The editor can display Warcraft II Remastered terrain and unit/building graphics
 
 ## Development preview
 
+The default Playable Skirmish preset emphasizes accessible economy and expansion sites. The preview checks final terrain and building footprints, and prioritizes candidates with fewer critical playability issues.
+
 Use Generate World, choose a preset and size, choose Fast / Balanced / Best, then Preview & Generate. Review the map, fairness metrics, resource markers and warnings before applying. Stop cancels after the current pass. Compact light-mud shorelines are enabled by default.
 
 ## Portable Windows ZIP (recommended)

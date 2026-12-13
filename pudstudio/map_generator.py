@@ -15,6 +15,7 @@ from .map_tools import (
     line_cells,
     tile_alignment_issue,
 )
+from .playability import StartPlayability, audit_playability
 from .terrain_autotile import (
     invalid_lattice_tiles,
     lattice_from_material_grid,
@@ -90,6 +91,7 @@ class MapGenerationOptions:
     biome_cohesion: int = 82
     natural_clearings: int = 3
     compact_shores: bool = True
+    playable_bases: bool = True
 
 
 @dataclass(frozen=True)
@@ -106,6 +108,8 @@ class MapGenerationResult:
     player_metrics: tuple[tuple[int, int, int], ...] = ()
     warnings: tuple[str, ...] = ()
     selected_attempt: int = 0
+    playability: tuple[StartPlayability, ...] = ()
+    critical_issues: int = 0
 
 
 class ProceduralMapGenerator:
@@ -232,7 +236,9 @@ class ProceduralMapGenerator:
         minimum = max(self.options.clear_radius * 2 + 6, min(self.width, self.height) // max(3, count))
         best: list[tuple[int, int]] = []
         best_score = float("-inf")
-        trials = 220 if asymmetric else 100
+        trials = 100 if asymmetric else 70
+        # Avoid hundreds of impossible placement searches on small maps.
+        minimum = min(minimum, max(4, int(math.sqrt(max(1,self.width-2*margin)*max(1,self.height-2*margin)/count)*0.85)))
         cx = (self.width - 1) / 2.0
         cy = (self.height - 1) / 2.0
         max_radius = max(1.0, math.hypot(self.width, self.height) / 2.0)
@@ -270,6 +276,8 @@ class ProceduralMapGenerator:
         rx = max(1.0, (self.width - 1) / 2.0 - margin)
         ry = max(1.0, (self.height - 1) / 2.0 - margin)
         offset = -math.pi / 2.0
+        if count == 1:
+            return [(round(cx),round(cy))]
         if count == 2:
             offset = math.pi
         return [
@@ -564,6 +572,8 @@ class ProceduralMapGenerator:
         if len(starts) < 2 or (not self.options.connect_paths and width is None):
             return
         width = max(1, int(width if width is not None else self.options.path_width))
+        if self.options.playable_bases and self.options.fairness_mode != 'Wild':
+            width = max(3,width)
         style = self.options.path_style.lower()
         if "center" in style:
             center = (self.width // 2, self.height // 2)
@@ -677,6 +687,8 @@ class ProceduralMapGenerator:
             bonus += 2
         elif style == "hall only" or self.options.add_starting_halls:
             bonus += 1
+        if self.options.playable_bases and self.options.fairness_mode != 'Wild':
+            bonus += 2
         return max(2, self.options.clear_radius + bonus)
 
     def _repair_connectivity(self, starts: list[tuple[int, int]]) -> None:
@@ -1212,6 +1224,43 @@ class ProceduralMapGenerator:
             if mine is not None:
                 units.append(mine)
                 player_mines[player].append(mine)
+
+    def _place_expansion_mine(self, starts, units, reachable):
+        # Favor contested neutral gold in open areas rather than randomly
+        # scattering mines on remote islands or directly beside a base.
+        fw,fh=self.footprint_for(GOLD_MINE_TYPE)
+        fw,fh=max(1,fw),max(1,fh)
+        candidates=[]
+        for _ in range(min(2000,max(500,self.width*self.height//4))):
+            x=self.rng.randrange(max(1,self.width-fw+1))
+            y=self.rng.randrange(max(1,self.height-fh+1))
+            if not self._can_place(x,y,GOLD_MINE_TYPE):
+                continue
+            cx,cy=x+fw//2,y+fh//2
+            if self._index(cx,cy) not in reachable:
+                continue
+            ds=sorted(math.hypot(cx-sx,cy-sy) for sx,sy in starts)
+            if ds and ds[0]<max(12,self.options.mine_distance+4):
+                continue
+            ring=[(xx,yy) for yy in range(y-2,y+fh+2) for xx in range(x-2,x+fw+2)
+                  if not(x<=xx<x+fw and y<=yy<y+fh)]
+            clear=sum(self._inside(xx,yy) and self.grid[self._index(xx,yy)] in LAND_MATERIALS
+                      and not self.occupancy[self._index(xx,yy)] for xx,yy in ring)
+            if clear < len(ring)*0.7:
+                continue
+            separation=min((math.hypot(cx-m.x-fw//2,cy-m.y-fh//2) for m in units if m.type_id==GOLD_MINE_TYPE),default=100)
+            if separation<9:
+                continue
+            fairness=(ds[1]-ds[0]) if len(ds)>1 else 0
+            ideal=max(16,min(self.width,self.height)*0.28)
+            score=clear/len(ring)*25+min(separation,30)*0.7-fairness*0.7-abs(ds[0]-ideal)*0.6
+            candidates.append((score,x,y))
+        if not candidates:
+            return None
+        _,x,y=max(candidates)
+        self._occupy(x,y,GOLD_MINE_TYPE)
+        self._reserve_object_halo(UnitRecord(x,y,GOLD_MINE_TYPE,15,0),1)
+        return UnitRecord(x,y,GOLD_MINE_TYPE,15,self._varied_resource_data(self.options.gold_per_mine))
 
     def _nearby_forest_count(self, start: tuple[int, int]) -> int:
         radius = max(
@@ -2141,7 +2190,7 @@ class ProceduralMapGenerator:
                 existing_units=self.existing_units,
                 movement_for=self.movement_for,
             )._generate_once()
-            if best is None or candidate.quality_score > best.quality_score:
+            if best is None or (-candidate.critical_issues, candidate.quality_score) > (-best.critical_issues, best.quality_score):
                 best = candidate
                 best_attempt = attempt
         assert best is not None
@@ -2232,10 +2281,15 @@ class ProceduralMapGenerator:
                     units.append(worker)
             self._place_starting_combat_units(worker_center, race, player, units)
 
+        expansions = []
+        expansion_land = set().union(*(self._reachable_land(p) for p in starts)) if self.options.playable_bases and self.options.neutral_mines else set()
         for _ in range(max(0, self.options.neutral_mines)):
-            mine = self._place_random(GOLD_MINE_TYPE, 15, self._varied_resource_data(self.options.gold_per_mine))
+            mine = self._place_expansion_mine(starts,units,expansion_land) if self.options.playable_bases else None
+            if mine is None:
+                mine = self._place_random(GOLD_MINE_TYPE, 15, self._varied_resource_data(self.options.gold_per_mine))
             if mine:
                 units.append(mine)
+                expansions.append(mine)
         water_body_count, water_bodies_with_oil = self._place_oil_patches(units)
         for _ in range(max(0, self.options.critters)):
             critter = self._place_random(0x39, 15, 0)
@@ -2249,6 +2303,32 @@ class ProceduralMapGenerator:
         terrain = self._terrain()
         connected = self._final_tile_connectivity(terrain, starts)
         score, player_metrics, warnings = self._evaluate_quality(starts, player_mines, connected)
+        playability = audit_playability(self.width,self.height,terrain,starts,
+                                        list(self.existing_units)+units,player_mines,self.footprint_for,
+                                        radius=max(12,self.options.clear_radius+7))
+        critical = 0
+        for player, row in enumerate(playability,1):
+            if not row.exit_tiles:
+                critical += 1; warnings += (f"P{player}: no usable base exit.",)
+            if row.reachable_mines < self.options.mines_per_player:
+                critical += 1; warnings += (f"P{player}: only {row.reachable_mines}/{self.options.mines_per_player} assigned mines reachable on foot.",)
+            if self.options.guarantee_connected_starts and row.connected_players < len(starts):
+                critical += 1; warnings += (f"P{player}: blocked land route to another base.",)
+            if row.reachable_trees < self.options.minimum_forest_tiles_per_player:
+                critical += 1; warnings += (f"P{player}: insufficient reachable lumber ({row.reachable_trees} tiles).",)
+            if row.building_sites < 6:
+                critical += 1; warnings += (f"P{player}: only {row.building_sites} free 3x3 construction sites.",)
+        if self.options.playable_bases and expansions and any(r.reachable_expansions==0 for r in playability):
+            warnings += ("At least one base has no reachable neutral expansion mine.",)
+            if self.options.guarantee_connected_starts:
+                critical += 1
+        if self.options.playable_bases:
+            connected = bool(playability) and all(r.connected_players == len(starts) for r in playability)
+            player_metrics = tuple((r.free_tiles,r.reachable_mines,r.mine_walk) for r in playability)
+            score = round(max(0,score-min(60,critical*9)),1)
+            if playability:
+                areas=[r.building_sites for r in playability]
+                score=round(max(0,score-10*(1-min(areas)/max(1,max(areas)))),1)
         requested_oil = max(
             int(self.options.oil_patches),
             int(self.options.oil_per_water_body) * water_body_count,
@@ -2289,6 +2369,10 @@ class ProceduralMapGenerator:
             "landmarks": sum(1 for unit in units if unit.type_id in (0x64, 0x65, 0x66)),
             "ruins": sum(1 for unit in units if unit.type_id in (0x6A, 0x6B, 0x6C, 0x6D)),
             "connected_starts": int(connected),
+            "critical_playability_issues": critical,
+            "expansion_mines": len(expansions),
+            "minimum_reachable_expansions": min((r.reachable_expansions for r in playability),default=0),
+            "minimum_building_sites": min((r.building_sites for r in playability),default=0),
             "protected_access_tiles": len(self.protected_access),
             "minimum_starting_forest_tiles": min(self._starting_forest_counts, default=0),
             "river_tiles": river_tiles,
@@ -2314,5 +2398,7 @@ class ProceduralMapGenerator:
             asymmetry_percent=asymmetry,
             player_metrics=player_metrics,
             warnings=warnings,
+            playability=playability,
+            critical_issues=critical,
         )
 
