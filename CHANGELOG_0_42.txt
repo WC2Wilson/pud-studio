@@ -33,3 +33,5 @@ Clipboard export: full-resolution map PNG and Windows bitmap clipboard formats; 
 Classic battlefield improvements: alternate flanking routes, irregular ridges, varied dirt paths, reserved and validated expansion clearings, stronger lumber balance scoring. Map PNG Options adds independent overlay controls and clean artwork mode for file/clipboard.
 
 Eight-player default: Classic BNE Battlefield opens at 128x128 with 8 starting mines and 12 neutral expansions. Regional routes, nearby lumber and verified hall construction sites. Tileset switching translates unsupported visual variants within the same terrain family and shape, preserving gameplay grids; undo restores original IDs.
+
+Local terrain brush: removed automatic whole-map shoreline rewriting and repair menu/button; smart terrain uses light mud only. Deferred minimap/palette refresh and throttled viewport redraw. Eight-player positions vary with seed, fresh seed per dialog, and final generated object footprints are validated.

@@ -193,6 +193,7 @@ def paint_lattice_with_bands(
     lattice: list[list[str]],
     painted_nodes: set[tuple[int, int]],
     target: str,
+    *, repair_shores: bool = True,
 ) -> set[tuple[int, int]]:
     """Paint a material and automatically add every required intermediate band.
 
@@ -203,7 +204,6 @@ def paint_lattice_with_bands(
         return set()
     height = len(lattice)
     width = len(lattice[0])
-    original = [row[:] for row in lattice]
     valid_nodes = {(x, y) for x, y in painted_nodes if 0 <= x < width and 0 <= y < height}
     if not valid_nodes:
         return set()
@@ -236,7 +236,7 @@ def paint_lattice_with_bands(
         if distance == 0:
             replacement = target
         else:
-            path = spaced_material_path(target, original[y][x])
+            path = spaced_material_path(target, lattice[y][x])
             if not path:
                 continue
             replacement = path[min(distance, len(path) - 1)]
@@ -247,7 +247,12 @@ def paint_lattice_with_bands(
     xs = [coord[0] for coord in distances]
     ys = [coord[1] for coord in distances]
     bounds = (min(xs) - 1, min(ys) - 1, max(xs), max(ys))
-    changed |= legalize_lattice(lattice, locked=valid_nodes, bounds=bounds)
+    locks = set(valid_nodes)
+    if not repair_shores:
+        for yy in range(max(0,bounds[1]),min(height,bounds[3]+2)):
+            for xx in range(max(0,bounds[0]),min(width,bounds[2]+2)):
+                if (xx,yy) not in distances:locks.add((xx,yy))
+    changed |= legalize_lattice(lattice, locked=locks, bounds=bounds)
     # Rebuild the shoreline chain after legalizing local corners. This catches the
     # dark-ground/light-ground mismatch that can otherwise appear on curved water
     # edges when several legal two-material tiles meet.
@@ -263,7 +268,8 @@ def paint_lattice_with_bands(
         shoreline_locks = set(changed)
     else:
         shoreline_locks = set()
-    changed |= repair_water_ground_bands(lattice, locked=shoreline_locks)
+    if repair_shores:
+        changed |= repair_water_ground_bands(lattice, locked=shoreline_locks)
     return changed
 
 

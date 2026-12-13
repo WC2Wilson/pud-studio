@@ -93,7 +93,6 @@ from .terrain_autotile import (
     lattice_from_material_grid,
     legalize_lattice,
     paint_lattice_with_bands,
-    repair_water_ground_bands,
 )
 from .terrain_region import TerrainRegion
 
@@ -282,7 +281,7 @@ class PUDStudio(tk.Tk):
         self.status_context_var = tk.StringVar(value="")
         self._render_after_id = None
         self._viewport_after_id = None
-        self._paint_render_delay_ms = 65
+        self._paint_render_delay_ms = 25
 
         # Shared object-placement state is created before the Map tab so the
         # visual object palette can drive the same fields as the advanced UNIT
@@ -783,9 +782,10 @@ class PUDStudio(tk.Tk):
 
         votes = [[Counter() for _ in range(width + 1)] for _ in range(height + 1)]
         terrain = self.pud.terrain
+        decoded={t:self.atlas.tile_corner_materials(t) for t in set(terrain)}
         for y in range(height):
             for x in range(width):
-                tl, tr, bl, br = self.atlas.tile_corner_materials(terrain[y * width + x])
+                tl, tr, bl, br = decoded[terrain[y * width + x]]
                 votes[y][x][tl] += 1
                 votes[y][x + 1][tr] += 1
                 votes[y + 1][x][bl] += 1
@@ -839,6 +839,7 @@ class PUDStudio(tk.Tk):
             return
 
         material = self._selected_material()
+        if material == 'dark_coast':material='light_coast'
         randomize = self.random_variants_var.get()
 
         if mode == "Solid Material" or self.atlas is None:
@@ -857,7 +858,7 @@ class PUDStudio(tk.Tk):
         for x, y in cells_set:
             painted_nodes.update(((x, y), (x + 1, y), (x, y + 1), (x + 1, y + 1)))
 
-        changed_nodes = paint_lattice_with_bands(lattice, painted_nodes, material)
+        changed_nodes = paint_lattice_with_bands(lattice, painted_nodes, material, repair_shores=False)
         affected: set[tuple[int, int]] = set()
         for nx, ny in changed_nodes | painted_nodes:
             for yy in (ny - 1, ny):
@@ -867,7 +868,11 @@ class PUDStudio(tk.Tk):
 
         for x, y in affected:
             corners = (lattice[y][x], lattice[y][x + 1], lattice[y + 1][x], lattice[y + 1][x + 1])
-            terrain[y * width + x] = self.atlas.choose_tile_for_corners(corners, x, y, randomize)
+            idx=y*width+x
+            old=terrain[idx]
+            if self.atlas.tile_corner_materials(old)==corners and not (0x40<=old<=0x4f or old>>8==3):
+                continue
+            terrain[idx] = self.atlas.choose_smart_tile(corners, x, y, randomize)
 
         self.pud.terrain = terrain
         self._sync_movement_for_cells(terrain, affected)
@@ -989,7 +994,6 @@ class PUDStudio(tk.Tk):
         tools_menu = tk.Menu(menu, tearoff=False)
         tools_menu.add_command(label="Round-Trip Integrity Test", command=self.roundtrip_test)
         tools_menu.add_command(label="Run Validation", accelerator="F5", command=self.run_validation)
-        tools_menu.add_command(label="Repair Smart Terrain / Shorelines", command=self.repair_smart_terrain)
         tools_menu.add_command(label="Replace Terrain Material…", command=self.replace_terrain_material_dialog)
         tools_menu.add_command(label="Generate Custom Map…", command=self.generate_custom_map_dialog)
         tools_menu.add_separator()
@@ -1596,7 +1600,6 @@ class PUDStudio(tk.Tk):
             fill="x", padx=6, pady=4
         )
         ttk.Button(quick, text="Generate Custom Map", command=self.generate_custom_map_dialog).pack(fill="x", padx=6, pady=4)
-        ttk.Button(quick, text="Repair Terrain & Shores", command=self.repair_smart_terrain).pack(fill="x", padx=6, pady=4)
         ttk.Button(quick, text="Validate Map", command=self.run_validation).pack(fill="x", padx=6, pady=4)
         ttk.Button(quick, text="Export Map PNG", command=self.export_map_png).pack(fill="x", padx=6, pady=4)
         ttk.Button(quick, text="Export Map PNG to Clipboard", command=self.export_map_png_to_clipboard).pack(fill="x", padx=6, pady=4)
@@ -3013,7 +3016,7 @@ class PUDStudio(tk.Tk):
         height_var = tk.StringVar(value="128")
         era_var = tk.StringVar(value=self._era_combo_text(self.pud.era))
         description_var = tk.StringVar(value=self.pud.description or "Generated PUD Studio map")
-        seed_var = tk.StringVar(value=str((current_w * 1000003 + current_h * 9176 + len(self.pud.units) * 31) & 0x7FFFFFFF))
+        seed_var = tk.StringVar(value=str(__import__("secrets").randbelow(2**31)))
 
         base_var = tk.StringVar(value=MATERIAL_LABELS["light_ground"])
         water_var = tk.StringVar(value="12")
@@ -4539,31 +4542,38 @@ class PUDStudio(tk.Tk):
         self.canvas.tag_raise("brushpreview")
 
     def _schedule_map_render(self, delay: int | None = None):
-        # Painting used to perform a complete terrain + object + minimap render
-        # on every OS mouse-motion event. Coalescing those events keeps the UI
-        # responsive while preserving a final exact render at mouse-up.
-        delay = self._paint_render_delay_ms if delay is None else max(1, int(delay))
-        if self._render_after_id is not None:
-            try:
-                self.after_cancel(self._render_after_id)
-            except Exception:
-                pass
-        self._render_after_id = self.after(delay, self._run_scheduled_render)
+        # Throttle rather than debounce: paint stays visible even while dragging.
+        if self._render_after_id is None:
+            self._render_after_id = self.after(self._paint_render_delay_ms if delay is None else max(1,int(delay)), self._run_scheduled_render)
+
+    def _render_brush_view(self):
+        if not self.pud:return
+        self._rendered_tile_bounds=None
+        self._draw_viewport_image()
+        self._draw_buildability_overlay()
 
     def _run_scheduled_render(self):
         self._render_after_id = None
-        self.refresh_map_render()
+        self._render_brush_view()
 
     def _flush_scheduled_render(self):
-        pending = self._render_after_id is not None
         if self._render_after_id is not None:
-            try:
-                self.after_cancel(self._render_after_id)
-            except Exception:
-                pass
-            self._render_after_id = None
-        if pending:
-            self.refresh_map_render()
+            self.after_cancel(self._render_after_id)
+            self._render_after_id=None
+            self._render_brush_view()
+
+    def _queue_brush_summary(self):
+        pending=getattr(self,"_brush_summary_after",None)
+        if pending is not None:
+            self.after_cancel(pending)
+        document=self.pud
+        def finish():
+            self._brush_summary_after=None
+            if self.pud is document:
+                self._refresh_minimap()
+                self.refresh_map_stats()
+                self.refresh_palette()
+        self._brush_summary_after=self.after(180,finish)
 
     def _tile_at_canvas(self, canvas_x: int, canvas_y: int, *, clamp: bool = False) -> tuple[int, int] | None:
         dimensions = self._navigation_dimensions()
@@ -5206,13 +5216,17 @@ class PUDStudio(tk.Tk):
             return
 
         self._apply_cells(list(cells))
-        self.mark_dirty()
-        self._draw_buildability_overlay()
+        if not self.dirty:
+            self.dirty=True
+            self._update_title()
+        self._rendered_tile_bounds=None
         self._schedule_map_render()
 
     def _finish_brush_stroke(self):
         if self._brush_stroke_map is not None and self._brush_stroke_map is self.pud:
             self._flush_scheduled_render()
+            self.mark_dirty()
+            self._queue_brush_summary()
         self._brush_stroke_map = None
         self._brush_stroke_tile = None
 
@@ -6745,60 +6759,6 @@ class PUDStudio(tk.Tk):
         else:
             messagebox.showerror("Round-trip test", "FAIL: reserialization changed the bytes.")
 
-    def repair_smart_terrain(self):
-        """Rebuild every terrain transition from the current decoded tile corners."""
-        if not self.pud:
-            return
-        if not self.atlas:
-            messagebox.showerror(
-                "Game tiles not loaded",
-                "Configure the Warcraft II game folder before repairing terrain edges.",
-            )
-            return
-        lattice = self._build_corner_lattice()
-        if not lattice:
-            return
-        before = len(invalid_lattice_tiles(lattice))
-        self.push_undo()
-        changed_nodes = repair_water_ground_bands(lattice)
-        changed_nodes |= legalize_lattice(lattice, passes=12)
-        after = len(invalid_lattice_tiles(lattice))
-
-        width, height = self.pud.dimensions
-        terrain = self.pud.terrain
-        changed_cells: set[tuple[int, int]] = set()
-        for y in range(height):
-            for x in range(width):
-                corners = (
-                    lattice[y][x], lattice[y][x + 1],
-                    lattice[y + 1][x], lattice[y + 1][x + 1],
-                )
-                tile_id = self.atlas.choose_tile_for_corners(
-                    corners, x, y, self.random_variants_var.get()
-                )
-                index = y * width + x
-                if terrain[index] != tile_id:
-                    terrain[index] = tile_id
-                    changed_cells.add((x, y))
-        self.pud.terrain = terrain
-        self._sync_movement_for_cells(terrain, changed_cells, force=True)
-        self._smart_corner_cache = [row[:] for row in lattice]
-        self._smart_corner_cache_key = (id(self.pud), width, height)
-        self.mark_dirty()
-        self.refresh_map_render()
-        self.refresh_map_stats()
-        self.refresh_validation()
-        self.status_var.set(
-            f"Repaired {len(changed_cells):,} terrain cells; invalid transition blocks {before} → {after}."
-        )
-        messagebox.showinfo(
-            "Terrain repair complete",
-            f"Rebuilt {len(changed_cells):,} terrain cells.\n"
-            f"Invalid transition blocks before: {before}\n"
-            f"Invalid transition blocks after: {after}\n\n"
-            "The shoreline repair now follows the actual coast contour instead of a rectangular half-water halo.",
-        )
-
     def replace_terrain_material_dialog(self):
         if not self.pud:
             return
@@ -6837,7 +6797,7 @@ class PUDStudio(tk.Tk):
         )
         ttk.Label(
             frame,
-            text="PUD Studio replaces the material on the corner lattice, legalizes unsupported combinations, rebuilds complete shorelines, and synchronizes SQM/REGM. This is one Undo step.",
+            text="PUD Studio replaces the material on the corner lattice, legalizes unsupported combinations and synchronizes SQM/REGM. This is one Undo step.",
             wraplength=600, justify="left",
         ).grid(row=3, column=0, columnspan=2, sticky="w", padx=6, pady=8)
         ttk.Label(frame, textvariable=status_var, wraplength=600, justify="left").grid(
@@ -6872,9 +6832,7 @@ class PUDStudio(tk.Tk):
             ):
                 return
             self.push_undo()
-            repair_water_ground_bands(lattice)
             legalize_lattice(lattice, passes=12)
-            repair_water_ground_bands(lattice)
             width, height = self.pud.dimensions
             terrain = list(self.pud.terrain)
             changed_cells: set[tuple[int, int]] = set()
@@ -6884,7 +6842,7 @@ class PUDStudio(tk.Tk):
                         lattice[y][x], lattice[y][x + 1],
                         lattice[y + 1][x], lattice[y + 1][x + 1],
                     )
-                    tile_id = self.atlas.choose_tile_for_corners(corners, x, y, natural_var.get())
+                    tile_id = self.atlas.choose_smart_tile(corners, x, y, natural_var.get())
                     idx = y * width + x
                     if terrain[idx] != tile_id:
                         terrain[idx] = tile_id
@@ -6904,7 +6862,7 @@ class PUDStudio(tk.Tk):
         buttons = ttk.Frame(frame)
         buttons.grid(row=5, column=0, columnspan=2, sticky="e", padx=6, pady=12)
         ttk.Button(buttons, text="Close", command=dialog.destroy).pack(side="right", padx=4)
-        ttk.Button(buttons, text="Replace and Repair", command=apply_replace).pack(side="right", padx=4)
+        ttk.Button(buttons, text="Replace Material", command=apply_replace).pack(side="right", padx=4)
 
     def _terrain_from_materials(self, materials: list[str], width: int, height: int) -> list[int]:
         """Build legal tile IDs from a center-cell material map."""
@@ -6913,7 +6871,6 @@ class PUDStudio(tk.Tk):
         if not self.atlas:
             return [self._default_solid_tile(material, self.pud.effective_era if self.pud else 0) for material in materials]
         lattice = lattice_from_material_grid(materials, width, height)
-        repair_water_ground_bands(lattice)
         legalize_lattice(lattice, passes=12)
         randomize = self.random_variants_var.get() if hasattr(self, "random_variants_var") else True
         terrain: list[int] = []
@@ -6923,7 +6880,7 @@ class PUDStudio(tk.Tk):
                     lattice[y][x], lattice[y][x + 1],
                     lattice[y + 1][x], lattice[y + 1][x + 1],
                 )
-                terrain.append(self.atlas.choose_tile_for_corners(corners, x, y, randomize))
+                terrain.append(self.atlas.choose_smart_tile(corners, x, y, randomize))
         return terrain
 
     def resize_map_dialog(self):

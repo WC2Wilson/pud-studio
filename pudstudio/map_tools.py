@@ -971,3 +971,20 @@ def remap_terrain_for_era(terrain, destination):
             raise ValueError(f"Tile 0x{tile:04X} has no equivalent in the destination tileset.")
         mapping[tile] = min(valid)
     return [mapping[t] for t in terrain]
+
+
+def generated_terrain_issue(unit,width,height,terrain,footprint,movement):
+    fw,fh=footprint(unit.type_id)
+    fw,fh=max(1,fw),max(1,fh)
+    if unit.x<0 or unit.y<0 or unit.x+fw>width or unit.y+fh>height:return "outside map"
+    alignment=tile_alignment_issue(unit.type_id,unit.x,unit.y)
+    if alignment:return alignment
+    mode=movement(unit.type_id)
+    if mode==1 and unit.type_id not in (GOLD_MINE_TYPE,OIL_PATCH_TYPE):return None
+    allowed={"light_water","dark_water"} if unit.type_id==OIL_PATCH_TYPE or mode==2 else {"light_ground","dark_ground"}
+    for y in range(unit.y,unit.y+fh):
+        for x in range(unit.x,unit.x+fw):
+            corners=GameTileset.known_tile_corner_materials(terrain[y*width+x])
+            if not corners or not set(corners)<=allowed:
+                return f"unit 0x{unit.type_id:02X}, tile 0x{terrain[y*width+x]:04X} at ({x},{y})"
+    return None

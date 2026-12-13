@@ -806,6 +806,15 @@ class GameTileset:
 
         return self.choose_solid(self.dominant_material(corners), x, y, randomize)
 
+    def choose_smart_tile(self, corners, x, y, randomize=True):
+        """Smart painting uses the same visible light-coast rule as generation."""
+        tile=self.choose_tile_for_corners(corners,x,y,randomize)
+        if 0x40<=tile<=0x4f or tile>>8==3:
+            return self.choose_solid("light_coast",x,y,False)
+        if tile==0x130 and self.era in (0,1) and self.can_decode(0x131):
+            return 0x131
+        return tile
+
     @staticmethod
     def movement_values(corners: Iterable[str]) -> tuple[int, int]:
         """Return SQM/REGM values in the byte order used by PUD files.

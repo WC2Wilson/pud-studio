@@ -198,6 +198,10 @@ class ProceduralMapGenerator:
                 (0.50, 0.12), (0.50, 0.88), (0.12, 0.50), (0.88, 0.50),
             ]
             points = [(round(x * (self.width - 1)), round(y * (self.height - 1))) for x, y in normalized[:count]]
+            if self.options.classic_battlefield and count>=5:
+                rng=random.Random(int(self.options.seed)^0x63D4A123)
+                jitter=max(1,min(self.width,self.height)//18)
+                points=[(x+rng.randint(-jitter,jitter),y+rng.randint(-jitter,jitter)) for x,y in points]
         elif layout == "Horizontal teams":
             left_count = (count + 1) // 2
             right_count = count - left_count
@@ -2206,7 +2210,11 @@ class ProceduralMapGenerator:
     def _classic_regional_layout(self, starts):
         cx,cy=(self.width-1)/2,(self.height-1)/2
         order=sorted(starts,key=lambda p:math.atan2(p[1]-cy,p[0]-cx))
-        hubs=[(round(cx+(x-cx)*.46),round(cy+(y-cy)*.46)) for x,y in order]
+        rng=random.Random(int(self.options.seed)^0x51A3E7)
+        hubs=[]
+        for x,y in order:
+            scale=rng.uniform(.38,.56)
+            hubs.append((round(cx+(x-cx)*scale),round(cy+(y-cy)*scale)))
         self._classic_links=[]
         radius=max(3,self.options.path_width)
         # An inner belt, a radial route from each base, and outer neighbor
@@ -2347,9 +2355,16 @@ class ProceduralMapGenerator:
         for x,y in tuple(paint):
             if math.sin(x*.81+y*.33)+math.cos(y*.73-x*.19)>1.85 and all((x+dx,y+dy) in paint for dx,dy in ((1,0),(-1,0),(0,1),(0,-1))):
                 paint.discard((x,y))
-        for x,y in paint:lattice[y][x]="light_coast"
+        protected=set()
+        for i,used in enumerate(self.occupancy):
+            if used:
+                x,y=i%self.width,i//self.width
+                protected.update((x+dx,y+dy) for dx in (0,1) for dy in (0,1))
+        for _,_,px,py,pw,ph in getattr(self,"_expansion_pads",[]):
+            protected.update((x,y) for y in range(py,py+ph+1) for x in range(px,px+pw+1))
+        for x,y in paint-protected:lattice[y][x]="light_coast"
 
-    def _terrain(self, starts=None) -> list[int]:
+    def _terrain(self, starts=None, units=()) -> list[int]:
         lattice = lattice_from_material_grid(self.grid, self.width, self.height, self.options.base_material)
         legalize_lattice(lattice)
         # The center-cell normalization alone cannot see partial/half-water tile
@@ -2385,6 +2400,25 @@ class ProceduralMapGenerator:
             self._classic_dirt_routes(lattice,starts or [])
         if self.atlas is None or getattr(self.atlas, 'era', 0) in (0, 1):
             self._repair_generated_water_corners(lattice)
+        from .terrain_autotile import paint_lattice_with_bands
+        fixed={}
+        required={}
+        for u in units:
+            fw,fh=self.footprint_for(u.type_id)
+            if self.movement_for(u.type_id)==1 and u.type_id not in (GOLD_MINE_TYPE,OIL_PATCH_TYPE):continue
+            water=u.type_id==OIL_PATCH_TYPE or self.movement_for(u.type_id)==2
+            allowed=WATER_MATERIALS if water else LAND_MATERIALS
+            for y in range(max(0,u.y),min(self.height,u.y+max(1,fh))+1):
+                for x in range(max(0,u.x),min(self.width,u.x+max(1,fw))+1):
+                    value=lattice[y][x]
+                    required[x,y]=value if value in allowed else ("light_water" if water else "light_ground")
+                    if value not in allowed:fixed[x,y]=required[x,y]
+        for material in ("light_water","light_ground"):
+            group={p for p,v in fixed.items() if v==material}
+            if group:paint_lattice_with_bands(lattice,group,material,repair_shores=False)
+        for (x,y),material in required.items():lattice[y][x]=material
+        if fixed:legalize_lattice(lattice,locked=set(required),passes=4)
+
         result: list[int] = []
         for y in range(self.height):
             for x in range(self.width):
@@ -2566,7 +2600,11 @@ class ProceduralMapGenerator:
         self._repair_connectivity(starts)
         self._reserve_land_route_network(starts)
         self._ensure_starting_forests(starts)
-        terrain = self._terrain(starts)
+        terrain = self._terrain(starts,tuple(self.existing_units)+tuple(units))
+        from .map_tools import generated_terrain_issue
+        illegal=[issue for u in units if (issue:=generated_terrain_issue(u,self.width,self.height,terrain,self.footprint_for,self.movement_for))]
+        if illegal:
+            raise ValueError("Generated object on illegal terrain: "+illegal[0])
         connected = self._final_tile_connectivity(terrain, starts)
         score, player_metrics, warnings = self._evaluate_quality(starts, player_mines, connected)
         playability = audit_playability(self.width,self.height,terrain,starts,
