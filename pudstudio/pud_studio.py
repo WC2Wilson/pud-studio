@@ -1012,7 +1012,7 @@ class PUDStudio(tk.Tk):
         # every workspace instead of burying them in menus.
         commandbar = ttk.Frame(self, style="Panel.TFrame", padding=(8, 6))
         commandbar.pack(side="top", fill="x")
-        ttk.Label(commandbar, text=APP_TITLE, style="Header.TLabel").pack(side="left", padx=(2, 14))
+        ttk.Label(commandbar, text=f"PUD Studio {APP_VERSION}", style="Header.TLabel").pack(side="left", padx=(2, 10))
         ttk.Button(commandbar, text="New", width=0, command=self.new_map_dialog).pack(side="left", padx=2)
         ttk.Button(commandbar, text="Open", width=0, command=self.open_dialog).pack(side="left", padx=2)
         ttk.Button(commandbar, text="Save", width=0, command=self.save, style="Accent.TButton").pack(side="left", padx=2)
@@ -1020,11 +1020,15 @@ class PUDStudio(tk.Tk):
         ttk.Button(commandbar, text="Undo", width=0, command=self.undo).pack(side="left", padx=2)
         ttk.Button(commandbar, text="Redo", width=0, command=self.redo).pack(side="left", padx=2)
         ttk.Separator(commandbar, orient="vertical").pack(side="left", fill="y", padx=8, pady=2)
-        ttk.Button(commandbar, text="Generate World", command=self.generate_custom_map_dialog).pack(side="left", padx=2)
+        ttk.Button(commandbar, text="Generate World", width=0, command=self.generate_custom_map_dialog).pack(side="left", padx=2)
         ttk.Button(commandbar, text="Validate", width=0, command=self.run_validation).pack(side="left", padx=2)
         ttk.Button(commandbar, text="Map Audit", width=0, command=self.map_audit_dialog).pack(side="left", padx=2)
         ttk.Button(commandbar, text="Go to Tile…", width=0, command=self.go_to_tile_dialog).pack(side="left", padx=2)
         ttk.Button(commandbar, text="Help  F1", width=0, command=self.open_help).pack(side="right", padx=2)
+        # Respect native font metrics and high-DPI scaling when sizing the command strip.
+        commandbar.update_idletasks()
+        min_width, min_height = self.minsize()
+        self.minsize(max(min_width, commandbar.winfo_reqwidth()), min_height)
 
         self.status_var = tk.StringVar(value="Ready")
         statusbar = ttk.Frame(self, style="Panel.TFrame")

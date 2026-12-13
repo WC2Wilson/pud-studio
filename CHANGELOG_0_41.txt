@@ -7,6 +7,8 @@
 - Improved object list search, owner filtering and selection synchronization.
 - Added regression coverage for placement, map editing, terrain regions, validation and tileset transitions.
 
+- Fixed command bar button clipping at minimum window size on Windows.
+
 Portable 32-bit Windows executable. Warcraft II game assets are not bundled; configure your own installed game folder for HD artwork.
 
 Build and release require successful regression tests and source and packaged self-tests. In-game compatibility still requires playtesting with your chosen Warcraft II runtime.
