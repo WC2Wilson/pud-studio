@@ -25,7 +25,11 @@ The editor can display Warcraft II Remastered terrain and unit/building graphics
 
 # Installation
 
-## Windows quick install
+## Portable Windows ZIP (recommended)
+
+Download the Windows x86 ZIP from Releases, extract the entire archive, and double-click `PUDStudio.exe`. Keep the `Help` folder beside the executable. No Python installation is required.
+
+## Windows quick install from source
 
 1. Download or clone this repository.
 2. Extract it to a normal writable folder. Do **not** run it from inside a ZIP preview.

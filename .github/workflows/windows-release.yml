@@ -1,4 +1,4 @@
-name: Build Windows EXE Release
+name: Build Windows ZIP Release
 
 on:
   push:
@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/windows-release.yml'
       - 'CHANGELOG_0_41.txt'
+      - 'build_release_zip.py'
   workflow_dispatch:
 
 permissions:
@@ -49,20 +50,29 @@ jobs:
       - name: Build PUD Studio
         shell: pwsh
         run: |
-          pyinstaller --noconfirm --clean --onefile --windowed --name PUDStudio --collect-all pudstudio --add-data "Help;Help" run_pudstudio.py
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --name PUDStudio --add-data "pudstudio/assets;pudstudio/assets" --add-data "pudstudio/defaults;pudstudio/defaults" --add-data "Help;Help" run_pudstudio.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $exe = Start-Process -FilePath (Resolve-Path 'dist\PUDStudio.exe') -ArgumentList '--release-self-test' -Wait -PassThru
           if ($exe.ExitCode -ne 0) { throw "Packaged self-test failed: $($exe.ExitCode)" }
           $hash = (Get-FileHash dist\PUDStudio.exe -Algorithm SHA256).Hash.ToLower()
           "$hash  PUDStudio.exe" | Set-Content -Encoding ascii dist\SHA256SUMS.txt
 
+      - name: Create and verify portable ZIP
+        shell: pwsh
+        run: |
+          python build_release_zip.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Expand-Archive -LiteralPath dist/PUDStudio-v0.41.0-Windows-x86.zip -DestinationPath release-check -Force
+          $exe = Start-Process -FilePath (Resolve-Path 'release-check/PUDStudio.exe') -ArgumentList '--release-self-test' -Wait -PassThru
+          if ($exe.ExitCode -ne 0) { throw "Extracted package self-test failed: $($exe.ExitCode)" }
+
       - name: Upload verified build artifact
         uses: actions/upload-artifact@v4
         with:
           name: PUDStudio-v0.41.0-win32
           path: |
-            dist/PUDStudio.exe
-            dist/SHA256SUMS.txt
+            dist/PUDStudio-v0.41.0-Windows-x86.zip
+            dist/PUDStudio-v0.41.0-Windows-x86.zip.sha256
           if-no-files-found: error
 
       - name: Publish GitHub Release
@@ -70,10 +80,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: v0.41.0
-          TITLE: PUD Studio 0.41 Professional Beta - Windows EXE
+          TITLE: PUD Studio 0.41 Professional Beta - Portable Windows ZIP
         run: |
           # Never overwrite a published release when this workflow is run again.
           gh release view $env:TAG --repo $env:GITHUB_REPOSITORY *> $null
           if ($LASTEXITCODE -eq 0) { Write-Host 'Release already exists; verified artifact retained.'; exit 0 }
-          gh release create $env:TAG dist/PUDStudio.exe dist/SHA256SUMS.txt --target $env:GITHUB_SHA --title $env:TITLE --notes-file CHANGELOG_0_41.txt --repo $env:GITHUB_REPOSITORY
+          gh release create $env:TAG dist/PUDStudio-v0.41.0-Windows-x86.zip dist/PUDStudio-v0.41.0-Windows-x86.zip.sha256 --target $env:GITHUB_SHA --title $env:TITLE --notes-file CHANGELOG_0_41.txt --repo $env:GITHUB_REPOSITORY
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

@@ -9,6 +9,6 @@
 
 - Fixed command bar button clipping at minimum window size on Windows.
 
-Portable 32-bit Windows executable. Warcraft II game assets are not bundled; configure your own installed game folder for HD artwork.
+Portable 32-bit Windows ZIP containing PUDStudio.exe, offline Help, quick start, README, changelog, notice, launcher and integrity checksums. Extract the entire ZIP before launching. No Python installation is required. Warcraft II game assets are not bundled; configure your own installed game folder for HD artwork.
 
 Build and release require successful regression tests and source and packaged self-tests. In-game compatibility still requires playtesting with your chosen Warcraft II runtime.
