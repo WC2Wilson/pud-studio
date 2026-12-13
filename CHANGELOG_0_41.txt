@@ -1,0 +1,12 @@
+# PUD Studio 0.41 Professional Beta
+
+- Improved map editing, navigation and save reliability.
+- Corrected stock tileset transitions and unit/building placement rules, including coordinate grids and Town Hall–gold mine clearance.
+- Terrain region selection, exact copy/paste of terrain and gameplay layers, and cross-map clipboard support.
+- Actionable Map Audit with filtering, object navigation and refreshed findings.
+- Improved object list search, owner filtering and selection synchronization.
+- Added regression coverage for placement, map editing, terrain regions, validation and tileset transitions.
+
+Portable 32-bit Windows executable. Warcraft II game assets are not bundled; configure your own installed game folder for HD artwork.
+
+Build and release require successful regression tests and source and packaged self-tests. In-game compatibility still requires playtesting with your chosen Warcraft II runtime.

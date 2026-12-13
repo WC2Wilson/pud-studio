@@ -1,4 +1,6 @@
-# PUD Studio 0.40 Professional Beta
+# PUD Studio 0.41 Professional Beta
+
+[Download the latest Windows release](https://github.com/WC2Wilson/pud-studio/releases/latest).
 
 PUD Studio is a professional Warcraft II `.PUD` map editor and map-development workbench. It is designed for normal map editing, advanced terrain work, custom map sizes, procedural map generation, unit/building placement, player setup, map repair, validation, and low-level PUD data editing.
 
@@ -402,7 +404,8 @@ When reporting a problem, include:
 
 - `README.txt` — compact release/quick-start notes
 - `Help/PUD_Studio_Help.html` — complete offline user guide
-- `CHANGELOG_0_40.txt` — release changes
+- `CHANGELOG_0_41.txt` — latest release changes
+- `CHANGELOG_0_40.txt` — previous release changes
 
 Press **F1** inside PUD Studio at any time to open the full manual.
 

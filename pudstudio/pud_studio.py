@@ -97,7 +97,7 @@ from .terrain_autotile import (
 from .terrain_region import TerrainRegion
 
 
-APP_VERSION = "0.40"
+APP_VERSION = "0.41"
 APP_CHANNEL = "Professional Beta"
 APP_TITLE = f"PUD Studio {APP_VERSION} {APP_CHANNEL}"
 

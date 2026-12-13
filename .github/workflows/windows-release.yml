@@ -10,12 +10,16 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: windows-release-v0.41.0
+  cancel-in-progress: false
+
 jobs:
   build-release:
+    if: github.ref == 'refs/heads/main'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -25,27 +29,47 @@ jobs:
         shell: pwsh
         run: |
           python -m pip install --upgrade pip
-          python -m pip install pyinstaller
-          if (Test-Path requirements.txt) { python -m pip install -r requirements.txt }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pip install pyinstaller -r requirements.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Compile and run regression tests
+        shell: pwsh
+        run: |
+          python -m compileall -q pudstudio tests run_pudstudio.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python run_pudstudio.py --release-self-test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -c "import struct, pudstudio; assert struct.calcsize('P') == 4; assert pudstudio.__version__ == '0.41'"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build PUD Studio
         shell: pwsh
         run: |
           pyinstaller --noconfirm --clean --onefile --windowed --name PUDStudio --collect-all pudstudio --add-data "Help;Help" run_pudstudio.py
-          Get-FileHash dist\PUDStudio.exe -Algorithm SHA256 | Format-List
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $exe = Start-Process -FilePath (Resolve-Path 'dist\PUDStudio.exe') -ArgumentList '--release-self-test' -Wait -PassThru
+          if ($exe.ExitCode -ne 0) { throw "Packaged self-test failed: $($exe.ExitCode)" }
+          $hash = (Get-FileHash dist\PUDStudio.exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  PUDStudio.exe" | Set-Content -Encoding ascii dist\SHA256SUMS.txt
+
+      - name: Upload verified build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PUDStudio-v0.41.0-win32
+          path: |
+            dist/PUDStudio.exe
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
 
       - name: Publish GitHub Release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: v0.40.0
-          TITLE: PUD Studio 0.40 Professional Beta - Windows EXE
+          TAG: v0.41.0
+          TITLE: PUD Studio 0.41 Professional Beta - Windows EXE
         run: |
-          $asset = "dist\PUDStudio.exe"
-          $notes = "Portable 32-bit Windows executable built from the repository source. Warcraft II game assets are not bundled."
-          gh release view $env:TAG --repo $env:GITHUB_REPOSITORY *> $null
-          if ($LASTEXITCODE -eq 0) {
-            gh release upload $env:TAG $asset --clobber --repo $env:GITHUB_REPOSITORY
-          } else {
-            gh release create $env:TAG $asset --target $env:GITHUB_SHA --title $env:TITLE --notes $notes --repo $env:GITHUB_REPOSITORY
-          }
+          gh release create $env:TAG dist/PUDStudio.exe dist/SHA256SUMS.txt --target $env:GITHUB_SHA --title $env:TITLE --notes-file CHANGELOG_0_41.txt --repo $env:GITHUB_REPOSITORY
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

@@ -1,4 +1,4 @@
-PUD Studio 0.40 Professional Beta
+PUD Studio 0.41 Professional Beta
 =================================
 
 PUD Studio is a professional Warcraft II .PUD map editor and reverse-engineering workbench.
@@ -12,7 +12,16 @@ QUICK START
 4. Open an existing .pud or create a new map.
 5. Press F1 for the complete offline User Guide.
 
-WHAT'S NEW IN 0.40 PROFESSIONAL BETA
+WHAT'S NEW IN 0.41 PROFESSIONAL BETA
+------------------------------------
+- Improved map editing, navigation and save reliability.
+- Corrected stock tileset transitions and unit/building placement rules, including coordinate grids and Town Hall–gold mine clearance.
+- Terrain region selection, exact copy/paste of terrain and gameplay layers, and cross-map clipboard support.
+- Actionable Map Audit with filtering, object navigation and refreshed findings.
+- Improved object list search, owner filtering and selection synchronization.
+- Added regression coverage for placement, map editing, terrain regions, validation and tileset transitions.
+
+WHAT WAS NEW IN 0.40 PROFESSIONAL BETA
 ------------------------------------
 - Professional command bar with New/Open/Save/Undo/Redo/Generate/Validate/Help always visible.
 - Responsive terrain painting: rapid brush-motion events are coalesced instead of forcing a complete map/minimap rebuild for every mouse event.
