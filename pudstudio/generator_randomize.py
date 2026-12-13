@@ -24,6 +24,10 @@ def _clamp(value: int, low: int, high: int) -> int:
     return max(low, min(high, int(value)))
 
 
+def snap_resource_amount(value: int) -> int:
+    return max(0, min(65535, (int(value) + 1250) // 2500)) * 2500
+
+
 def randomized_generation_values(
     seed: int,
     profile: str = "Balanced",
@@ -361,7 +365,7 @@ def mutate_generation_values(
     elif category == "resources":
         allowed = resource_keys
 
-    for key in allowed:
+    for key in sorted(allowed):
         if key not in target:
             continue
         old = current.get(key, target[key])
@@ -405,6 +409,9 @@ def mutate_generation_values(
     if result["water"] < 8:
         result["oil"] = 0
         result["oil_body"] = 0
+    for key in ("gold_amount", "oil_amount"):
+        if key in allowed:
+            result[key] = snap_resource_amount(result.get(key, target[key]))
     result["profile"] = profile
     result["mutation_intensity"] = int(round(strength * 100))
     return result

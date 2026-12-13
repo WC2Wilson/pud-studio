@@ -3737,7 +3737,12 @@ class PUDStudio(tk.Tk):
                     quality_attempts=parse_int(quality_attempts_var, "Quality generation passes", 1, 12),
                 )
                 if options.gold_per_mine % RESOURCE_STEP or options.oil_per_patch % RESOURCE_STEP:
-                    raise ValueError(f"Gold and oil amounts must be multiples of {RESOURCE_STEP:,}.")
+                    from dataclasses import replace
+                    from .generator_randomize import snap_resource_amount
+                    options = replace(options, gold_per_mine=snap_resource_amount(options.gold_per_mine),
+                                      oil_per_patch=snap_resource_amount(options.oil_per_patch))
+                    gold_mine_var.set(str(options.gold_per_mine))
+                    oil_amount_var.set(str(options.oil_per_patch))
 
                 gold_value = parse_int(starting_gold_var, "Starting gold", 0, 65535)
                 lumber_value = parse_int(starting_lumber_var, "Starting lumber", 0, 65535)

@@ -34,3 +34,18 @@ class GeneratedCoastTests(unittest.TestCase):
         self.assertFalse(g._final_tile_connectivity(tiles,[(2,3),(6,3)]))
         tiles[4*8+4] = 0x50
         self.assertTrue(g._final_tile_connectivity(tiles,[(2,3),(6,3)]))
+
+    def test_generated_water_uses_stock_variants(self):
+        for natural in (True, False):
+            g=ProceduralMapGenerator(32,32,MapGenerationOptions(seed=42,natural_tile_variants=natural))
+            g.grid=["dark_water"]*1024
+            tiles=set(g._terrain())
+            self.assertEqual(tiles, set(range(0x20,0x24)) if natural else {0x20})
+
+    def test_mutated_resource_amounts_are_valid(self):
+        from pudstudio.generator_randomize import randomized_generation_values, mutate_generation_values
+        for seed in range(40):
+            current=randomized_generation_values(seed,"Wild")
+            result=mutate_generation_values(current,seed+100,"Balanced",intensity=25)
+            self.assertEqual(result["gold_amount"] % 2500,0)
+            self.assertEqual(result["oil_amount"] % 2500,0)

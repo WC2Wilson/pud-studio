@@ -2061,6 +2061,19 @@ class ProceduralMapGenerator:
                     tile = self.atlas.choose_tile_for_corners(
                         corners, x, y, randomize=self.options.natural_tile_variants
                     )
+                # Stock maps use all four ordinary water variants. Repeating
+                # only variant zero creates a conspicuous tiled texture.
+                # Keep decorative ice/debris variants out of generated seas.
+                if self.options.natural_tile_variants and (0x10 <= tile <= 0x13 or 0x20 <= tile <= 0x23):
+                    base = tile & 0xF0
+                    variants = [base + i for i in range(4)
+                                if self.atlas is None or self.atlas.can_decode(base + i)]
+                    if variants:
+                        n = (x * 73856093 ^ y * 19349663 ^ self.options.seed * 83492791) & 0xffffffff
+                        n ^= n >> 16
+                        n = (n * 0x45d9f3b) & 0xffffffff
+                        n ^= n >> 16
+                        tile = variants[n % len(variants)]
                 if 0x40 <= tile <= 0x4F or tile >> 8 == 3:
                     tile = self.atlas.choose_solid("light_coast", x, y, False) if self.atlas else 0x30
                 result.append(tile)

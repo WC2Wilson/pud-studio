@@ -13,3 +13,5 @@ PUD Studio 0.42 - Generator Development Preview
 
 Local development preview; not yet a public GitHub release.
 Extract all files and launch PUDStudio.exe. Warcraft II game artwork is not bundled.
+
+Water hotfix: generated seas use all four stock water variants; mine and oil values snap to valid increments.
