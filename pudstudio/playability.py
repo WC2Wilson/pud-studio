@@ -15,6 +15,7 @@ class StartPlayability:
     exit_tiles: int
     connected_players: int
     reachable_expansions: int = 0
+    lumber_walk: int = -1
 
 def audit_playability(width, height, terrain, starts, units, player_mines, footprint, radius=16):
     """Audit the final MTXM and immobile objects, not the generator's raw paint."""
@@ -77,6 +78,7 @@ def audit_playability(width, height, terrain, starts, units, player_mines, footp
         # Count the actual forest mass reachable from its exposed chopping edge.
         trees={i for i in forest if abs(i%width-sx)<=radius+4 and abs(i//width-sy)<=radius+4}
         exposed={i for i in trees if any(j in dist and dist[j]<=radius*2+8 for j in neighbors(i))}
+        lumber_walk=min((dist[j] for i in exposed for j in neighbors(i) if j in dist),default=-1)
         tq=deque(exposed)
         while tq:
             i=tq.popleft()
@@ -84,5 +86,5 @@ def audit_playability(width, height, terrain, starts, units, player_mines, footp
                 if j in trees and j not in exposed:
                     exposed.add(j);tq.append(j)
         connected=sum(bool(r & dist.keys()) for r in roots)
-        rows.append(StartPlayability(len(nearby),sites,len(distances),min(distances,default=-1),len(exposed),len(roots[player]),connected,sum(bool(e & dist.keys()) for e in expansion_edges)))
+        rows.append(StartPlayability(len(nearby),sites,len(distances),min(distances,default=-1),len(exposed),len(roots[player]),connected,sum(bool(e & dist.keys()) for e in expansion_edges),lumber_walk))
     return tuple(rows)

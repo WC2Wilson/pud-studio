@@ -36,7 +36,7 @@ class GeneratorUITests(unittest.TestCase):
                     if preview is not None:
                         button(preview,text).invoke()
                         state.append(text)
-                    elif attempt < 200:
+                    elif attempt < 600:
                         editor.after(50,lambda:choose(text,attempt+1))
                 def drive():
                     dialog=window("Generate Realistic")
@@ -44,6 +44,13 @@ class GeneratorUITests(unittest.TestCase):
                         editor.after(50,drive)
                         return
                     try:
+                        combos=[c for c in descendants(dialog) if isinstance(c,ttk.Combobox)]
+                        preset=next(c for c in combos if "Classic BNE Battlefield" in c.cget("values"))
+                        players=next(c for c in combos if tuple(c.cget("values"))==tuple(str(i) for i in range(1,9)))
+                        self.assertEqual(preset.get(),"Classic BNE Battlefield")
+                        self.assertEqual(players.get(),"8")
+                        sizes=[c for c in combos if "256" in c.cget("values") and "128" in c.cget("values")]
+                        self.assertEqual([c.get() for c in sizes],["128","128"])
                         button(dialog,"Fast").invoke()
                         button(dialog,"Terrain").invoke()
                         editor.update()
@@ -61,7 +68,7 @@ class GeneratorUITests(unittest.TestCase):
                         if dialog.winfo_exists():
                             dialog.destroy()
                 editor.after(50,drive)
-                timeout=editor.after(20000,lambda:[c.destroy() for c in editor.winfo_children() if isinstance(c,tk.Toplevel)])
+                timeout=editor.after(60000,lambda:[c.destroy() for c in editor.winfo_children() if isinstance(c,tk.Toplevel)])
                 editor.generate_custom_map_dialog()
                 editor.after_cancel(timeout)
                 if errors:

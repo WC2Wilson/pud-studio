@@ -3009,8 +3009,8 @@ class PUDStudio(tk.Tk):
 
         current_w, current_h = self.pud.dimensions
         target_var = tk.StringVar(value="Create a new generated map")
-        width_var = tk.StringVar(value=str(current_w))
-        height_var = tk.StringVar(value=str(current_h))
+        width_var = tk.StringVar(value="128")
+        height_var = tk.StringVar(value="128")
         era_var = tk.StringVar(value=self._era_combo_text(self.pud.era))
         description_var = tk.StringVar(value=self.pud.description or "Generated PUD Studio map")
         seed_var = tk.StringVar(value=str((current_w * 1000003 + current_h * 9176 + len(self.pud.units) * 31) & 0x7FFFFFFF))
@@ -3037,7 +3037,7 @@ class PUDStudio(tk.Tk):
         generation_style_var = tk.StringVar(value="Asymmetric natural")
         asymmetry_var = tk.StringVar(value="65")
         roughness_var = tk.StringVar(value="55")
-        preset_var = tk.StringVar(value="Playable Skirmish")
+        preset_var = tk.StringVar(value="Classic BNE Battlefield")
         randomizer_profile_var = tk.StringVar(value="Balanced")
         mutation_intensity_var = tk.StringVar(value="25")
 
@@ -3101,10 +3101,10 @@ class PUDStudio(tk.Tk):
 
         preset_values = {
             "Classic BNE Battlefield": {
-                "players":"2","humans":"1","style":"Balanced natural","asymmetry":"25","roughness":"45",
-                "layout":"Ring","path_style":"Winding network","loops":"1","fairness":"Competitive",
-                "quality":"3","water":"0","forest":"34","start_forest":"48","forest_distance":"12","mountains":"5","dark":"4",
-                "mines":"1","neutral_mines":"3","paths":True,"guarantee":True,"oil":"0","oil_body":"0",
+                "players":"8","humans":"1","style":"Balanced natural","asymmetry":"30","roughness":"55",
+                "layout":"Corners / edges","path_style":"Winding network","loops":"2","fairness":"Competitive",
+                "quality":"3","water":"0","forest":"43","start_forest":"80","forest_distance":"10","mountains":"4","dark":"5",
+                "mines":"1","neutral_mines":"12","paths":True,"guarantee":True,"oil":"0","oil_body":"0",
                 "realism":"80","cohesion":"85","clearings":"3",
             },
             "Playable Skirmish": {
@@ -3208,9 +3208,14 @@ class PUDStudio(tk.Tk):
             base_style_var.set(extras["base"])
             if preset_var.get()=="Classic BNE Battlefield":
                 workers_var.set("0")
-                clear_var.set("8")
+                clear_var.set("7")
                 path_width_var.set("3")
-                margin_var.set("12")
+                margin_var.set("14")
+                mine_distance_var.set("8")
+                forest_blob_var.set("11")
+                if target_var.get().startswith("Create"):
+                    width_var.set("128")
+                    height_var.set("128")
             if preset_var.get()=="Playable Skirmish":
                 workers_var.set("4")
                 clear_var.set("9")
@@ -3607,9 +3612,21 @@ class PUDStudio(tk.Tk):
                             return
                 except queue.Empty:
                     dialog.after(50,poll)
-            threading.Thread(target=worker,daemon=True).start()
-            dialog.after(50,poll)
-            dialog.wait_variable(done)
+            # Tk variables from closed dialogs must be collected on the UI
+            # thread, not by Python's cyclic GC inside a long generation pass.
+            import gc
+            gc.collect()
+            gc_was_enabled = gc.isenabled()
+            gc.disable()
+            thread = threading.Thread(target=worker,daemon=True)
+            try:
+                thread.start()
+                dialog.after(50,poll)
+                dialog.wait_variable(done)
+                thread.join()
+            finally:
+                if gc_was_enabled:
+                    gc.enable()
             active_cancel[0] = None
             cancel_button.configure(text="Cancel")
             for widget,old_state in disabled:
@@ -3661,12 +3678,13 @@ class PUDStudio(tk.Tk):
             ttk.Label(frame, text="Legend: numbered circles = player starts | yellow squares = gold | blue squares = oil", wraplength=620).pack(anchor="w")
             if result.playability:
                 ttk.Label(frame,text=f"Playability audit: {result.critical_issues} critical issues | {result.counts.get('reserved_expansion_pads',0)}/{result.counts.get('expansion_mines',0)} expansion clearings",style="Header.TLabel").pack(anchor="w",pady=(5,0))
+                ttk.Label(frame,text=f"Legal starting hall sites: {result.counts.get('verified_starting_hall_sites',0)}/{len(result.starts)} | Regions with expansion: {result.counts.get('regional_expansion_coverage',0)}/{len(result.starts)}",wraplength=620).pack(anchor="w")
                 stats=ttk.Frame(frame)
                 stats.pack(fill="x",pady=5)
-                for col,(label,width_) in enumerate((("Player",7),("Free sites",10),("Gold access",12),("Gold walk",10),("Lumber",9),("Exits",7),("Routes",8),("Expansions",10))):
+                for col,(label,width_) in enumerate((("Player",7),("Free sites",10),("Gold access",12),("Gold walk",10),("Trees",8),("Wood walk",10),("Exits",7),("Routes",8),("Expansions",10))):
                     ttk.Label(stats,text=label,width=width_).grid(row=0,column=col,sticky="w")
                 for i,row in enumerate(result.playability,1):
-                    vals=(f"P{i}",str(row.building_sites),str(row.reachable_mines),str(row.mine_walk) if row.mine_walk>=0 else "-",str(row.reachable_trees),str(row.exit_tiles),f"{row.connected_players}/{len(result.starts)}",str(row.reachable_expansions))
+                    vals=(f"P{i}",str(row.building_sites),str(row.reachable_mines),str(row.mine_walk) if row.mine_walk>=0 else "-",str(row.reachable_trees),str(row.lumber_walk) if row.lumber_walk>=0 else "-",str(row.exit_tiles),f"{row.connected_players}/{len(result.starts)}",str(row.reachable_expansions))
                     for col,value in enumerate(vals):
                         ttk.Label(stats,text=value).grid(row=i,column=col,sticky="w")
             warnings = [w for w in result.warnings if not w.startswith("Quality pass")]
@@ -5519,6 +5537,17 @@ class PUDStudio(tk.Tk):
                 raise ValueError("Choose a valid ERAX override.")
             if erax != candidate.erax:
                 candidate.erax = erax
+        # Effective ERA includes the optional ERAX override. Translate only
+        # variants missing in the destination, preserving all gameplay grids.
+        if candidate.effective_era != self.pud.effective_era and self.game_asset_manager.root:
+            from .map_tools import remap_terrain_for_era
+            try:
+                destination = self.game_asset_manager.load_tileset(candidate.effective_era)
+                converted = remap_terrain_for_era(candidate.terrain, destination)
+            except Exception as exc:
+                raise ValueError(f"Cannot switch tileset safely: {exc}") from exc
+            if list(candidate.terrain) != converted:
+                candidate.terrain = converted
         return candidate
 
     def _accept_metadata_edits(self, candidate: PUDFile):

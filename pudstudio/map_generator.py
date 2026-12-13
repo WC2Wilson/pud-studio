@@ -1233,7 +1233,7 @@ class ProceduralMapGenerator:
                 units.append(mine)
                 player_mines[player].append(mine)
 
-    def _place_expansion_mine(self, starts, units, reachable):
+    def _place_expansion_mine(self, starts, units, reachable, region=None):
         # Favor contested neutral gold in open areas rather than randomly
         # scattering mines on remote islands or directly beside a base.
         fw,fh=self.footprint_for(GOLD_MINE_TYPE)
@@ -1241,15 +1241,25 @@ class ProceduralMapGenerator:
         candidates=[]
         hw,hh=self.footprint_for(0x4A)
         hw,hh=max(4,hw),max(4,hh)
-        for _ in range(min(2000,max(500,self.width*self.height//4))):
-            x=self.rng.randrange(max(1,self.width-fw+1))
-            y=self.rng.randrange(max(1,self.height-fh+1))
+        if region is not None:
+            sx,sy=starts[region]
+            reach=max(27,round(min(self.width,self.height)*.32))
+            positions=[(x,y) for y in range(max(2,sy-reach),min(self.height-fh-1,sy+reach+1))
+                       for x in range(max(2,sx-reach),min(self.width-fw-1,sx+reach+1))
+                       if 12**2<=self._distance_sq((x+fw//2,y+fh//2),(sx,sy))<=reach**2
+                       and region==min(range(len(starts)),key=lambda i:self._distance_sq(starts[i],(x+fw//2,y+fh//2)))]
+        else:
+            positions=[(self.rng.randrange(max(1,self.width-fw+1)),self.rng.randrange(max(1,self.height-fh+1))) for _ in range(min(3500,max(800,self.width*self.height//3)))]
+        for x,y in positions:
             if not self._can_place(x,y,GOLD_MINE_TYPE):
                 continue
             cx,cy=x+fw//2,y+fh//2
             if self._index(cx,cy) not in reachable:
                 continue
-            ds=sorted(math.hypot(cx-sx,cy-sy) for sx,sy in starts)
+            distances=[math.hypot(cx-sx,cy-sy) for sx,sy in starts]
+            ds=sorted(distances)
+            if region is not None and (distances[region]>ds[0]+0.01 or distances[region]>max(27,min(self.width,self.height)*.32)):
+                continue
             if ds and ds[0]<max(12,self.options.mine_distance+4):
                 continue
             ring=[(xx,yy) for yy in range(y-2,y+fh+2) for xx in range(x-2,x+fw+2)
@@ -1265,22 +1275,29 @@ class ProceduralMapGenerator:
             for px,py in ((x-fw-hw-3,y),(x+fw+3,y),(x,y-hh-3),(x,y+fh+3)):
                 if px<2 or py<2 or px+hw+2>self.width or py+hh+2>self.height:continue
                 cells=[self._index(xx,yy) for yy in range(py,py+hh) for xx in range(px,px+hw)]
-                if any(i not in reachable or self.occupancy[i] or i in self.protected_access or i in self.protected_terrain or self.grid[i] not in LAND_MATERIALS for i in cells):continue
+                allowed=LAND_MATERIALS | ({"forest"} if region is not None else set())
+                if any(self.occupancy[i] or i in self.protected_access or i in self.protected_terrain or self.grid[i] not in allowed for i in cells):continue
                 buffer=[self._index(xx,yy) for yy in range(py-1,py+hh+1) for xx in range(px-1,px+hw+1)]
-                if any(self.grid[i] not in LAND_MATERIALS for i in buffer):continue
+                if any(self.grid[i] not in allowed or (i in self.protected_terrain and self.protected_terrain[i] not in LAND_MATERIALS) for i in buffer):continue
+                if not any(i in reachable for i in buffer):continue
+                if sum(self.grid[i]=="forest" for i in buffer)>len(buffer)//2:continue
                 if any(hall_mine_clearance_issue(0x4A,px,py,u.type_id,u.x,u.y) for u in units if u.type_id==GOLD_MINE_TYPE):continue
-                pads.append((px,py,cells))
+                pads.append((sum(self.grid[i]=='forest' for i in buffer),px,py,cells))
             if not pads:continue
             fairness=(ds[1]-ds[0]) if len(ds)>1 else 0
             ideal=max(16,min(self.width,self.height)*0.28)
             score=clear/len(ring)*25+min(separation,30)*0.7-fairness*0.7-abs(ds[0]-ideal)*0.6
-            candidates.append((score,x,y,pads[0]))
+            if region is not None:
+                score += fairness*.95-abs(ds[0]-max(18,min(self.width,self.height)*.18))*1.4
+            cut,px,py,cells=min(pads)
+            candidates.append((score-cut*.5,x,y,(px,py,cells)))
         if not candidates:
             return None
         _,x,y,(px,py,cells)=max(candidates)
         for yy in range(py-1,py+hh+1):
             for xx in range(px-1,px+hw+1):
                 i=self._index(xx,yy)
+                self.grid[i]=self.options.base_material
                 self.protected_terrain[i]=self.options.base_material
                 if not self.occupancy[i]:self.protected_access.add(i)
         for i in cells:self.protected_access.add(i)
@@ -2186,9 +2203,52 @@ class ProceduralMapGenerator:
             removed+=len(component)
         return removed
 
+    def _classic_regional_layout(self, starts):
+        cx,cy=(self.width-1)/2,(self.height-1)/2
+        order=sorted(starts,key=lambda p:math.atan2(p[1]-cy,p[0]-cx))
+        hubs=[(round(cx+(x-cx)*.46),round(cy+(y-cy)*.46)) for x,y in order]
+        self._classic_links=[]
+        radius=max(3,self.options.path_width)
+        # An inner belt, a radial route from each base, and outer neighbor
+        # routes make eight regions instead of a duel stretched to 8 players.
+        for i,(start,hub) in enumerate(zip(order,hubs)):
+            other=order[(i+1)%len(order)]
+            next_hub=hubs[(i+1)%len(order)]
+            self._classic_links.extend(((start,hub),(hub,next_hub),(start,other)))
+            if self.options.connect_paths or self.options.guarantee_connected_starts:
+                self._draw_winding_line(start,hub,radius,self.options.base_material)
+                self._draw_winding_line(hub,next_hub,radius,self.options.base_material)
+                self._draw_winding_line(start,other,radius,self.options.base_material)
+        # Irregular rock islands between spokes rather than a single giant wall.
+        for i,(x,y) in enumerate(hubs):
+            nx,ny=hubs[(i+1)%len(hubs)]
+            px=round(cx+((x+nx)/2-cx)*.58)
+            py=round(cy+((y+ny)/2-cy)*.58)
+            if i%2==0 and not self._near_any_start(px,py,starts,4):
+                self._draw_disk(px,py,3+self.rng.randrange(3),"mountains")
+        self._classic_flanks=[]
+        # Lumber belongs just beyond the base clearing, not behind an
+        # opponent's forest. Prefer outward/tangential groves.
+        if self.options.minimum_forest_tiles_per_player:
+            for sx,sy in starts:
+                angle=math.atan2(sy-cy,sx-cx)
+                distance=self._effective_clear_radius()+4
+                for turn in (-.65,.65):
+                    x=round(sx+math.cos(angle+turn)*distance)
+                    y=round(sy+math.sin(angle+turn)*distance)
+                    if not self._inside(x,y):continue
+                    for yy in range(max(0,y-5),min(self.height,y+6)):
+                        for xx in range(max(0,x-5),min(self.width,x+6)):
+                            if (xx-x)**2+(yy-y)**2>25 or self._near_any_start(xx,yy,starts):continue
+                            i=self._index(xx,yy)
+                            if self.grid[i] in LAND_MATERIALS:self.grid[i]="forest"
+
     def _classic_battlefield_layout(self, starts):
         """Shape a central contested feature and side passages, not random blobs."""
         if len(starts)<2 or min(self.width,self.height)<48:
+            return
+        if len(starts)>=5:
+            self._classic_regional_layout(starts)
             return
         cx,cy=self.width//2,self.height//2
         span=max(5,min(self.width,self.height)//9)
@@ -2219,7 +2279,7 @@ class ProceduralMapGenerator:
         """Route through opposite flanks and penalize reuse of the first corridor."""
         from heapq import heappush, heappop
         if not ground or len(starts)<2:return []
-        def nearest(p):return min(ground,key=lambda q:(self._distance_sq(p,q),q))
+        def nearest(p):return p if p in ground else min(ground,key=lambda q:(self._distance_sq(p,q),q))
         used=set()
         def route(a,b):
             a,b=nearest(a),nearest(b)
@@ -2241,6 +2301,8 @@ class ProceduralMapGenerator:
                         cost[n]=nd;parent[n]=p;heappush(q,(nd,n))
             return []
         paths=[]
+        if getattr(self,'_classic_links',None):
+            return [p for a,b in self._classic_links if (p:=route(a,b))]
         for flank in getattr(self,"_classic_flanks",[]):
             if len(starts)==2:
                 left=route(starts[0],flank);right=route(flank,starts[1])
@@ -2482,14 +2544,17 @@ class ProceduralMapGenerator:
 
         expansions = []
         expansion_land = set().union(*(self._reachable_land(p) for p in starts)) if self.options.playable_bases and self.options.neutral_mines else set()
-        for _ in range(max(0, self.options.neutral_mines)):
-            mine = self._place_expansion_mine(starts,units,expansion_land) if self.options.playable_bases else None
+        for index in range(max(0, self.options.neutral_mines)):
+            region=index if self.options.classic_battlefield and len(starts)>=5 and index<len(starts) else None
+            mine = self._place_expansion_mine(starts,units,expansion_land,region) if self.options.playable_bases else None
+            if mine is None and region is not None:
+                mine=self._place_expansion_mine(starts,units,expansion_land)
             if mine is None:
                 mine = self._place_random(GOLD_MINE_TYPE, 15, self._varied_resource_data(self.options.gold_per_mine))
             if mine:
                 units.append(mine)
                 expansions.append(mine)
-        if self._remove_tiny_water_fragments():
+        if self._remove_tiny_water_fragments() or (self.options.classic_battlefield and len(starts)>=5 and expansions):
             self._normalize_feature_edges()
         water_body_count, water_bodies_with_oil = self._place_oil_patches(units)
         for _ in range(max(0, self.options.critters)):
@@ -2515,9 +2580,33 @@ class ProceduralMapGenerator:
                         and not any(hall_mine_clearance_issue(0x4A,px,py,u.type_id,u.x,u.y)
                                     for u in units if u.type_id==GOLD_MINE_TYPE)
                         for _,_,px,py,hw,hh in pads)
+        regions=set()
+        for mx,my,px,py,hw,hh in pads:
+            if starts and all(GameTileset.movement_values_for_tile(terrain[self._index(xx,yy)])[0]==1 and not self.occupancy[self._index(xx,yy)] for yy in range(py,py+hh) for xx in range(px,px+hw)):
+                regions.add(min(range(len(starts)),key=lambda i:self._distance_sq(starts[i],(mx+max(1,self.footprint_for(GOLD_MINE_TYPE)[0])//2,my+max(1,self.footprint_for(GOLD_MINE_TYPE)[1])//2))))
+        if self.options.classic_battlefield and len(starts)>=5 and self.options.neutral_mines>=len(starts) and len(regions)<len(starts):
+            critical += len(starts)-len(regions)
+            warnings += (f"Only {len(regions)}/{len(starts)} start regions have a local expansion clearing.",)
         if self.options.playable_bases and usable_pads<len(expansions):
             critical += len(expansions)-usable_pads
             warnings += (f"Only {usable_pads}/{len(expansions)} expansion mines have a verified Town Hall-sized clearing.",)
+        base_hall_sites=0
+        hall_w,hall_h=self.footprint_for(0x4A)
+        hall_w,hall_h=max(4,hall_w),max(4,hall_h)
+        for player,(sx,sy) in enumerate(starts):
+            if any(u.type_id in TOWN_HALL_TYPES and u.owner==player for u in units):
+                base_hall_sites+=1
+                continue
+            possible=False
+            for y in range(max(0,sy-5),min(self.height-hall_h+1,sy+3)):
+                for x in range(max(0,sx-5),min(self.width-hall_w+1,sx+3)):
+                    if any(hall_mine_clearance_issue(0x4A,x,y,m.type_id,m.x,m.y) for m in units if m.type_id==GOLD_MINE_TYPE):continue
+                    if all(GameTileset.movement_values_for_tile(terrain[self._index(xx,yy)])[0]==1 and not self.occupancy[self._index(xx,yy)] for yy in range(y,y+hall_h) for xx in range(x,x+hall_w)):
+                        possible=True;break
+                if possible:break
+            if possible:base_hall_sites+=1
+            elif self.options.classic_battlefield:
+                critical+=1;warnings+=(f"P{player+1}: no legal Town Hall-sized starting site.",)
         for player, row in enumerate(playability,1):
             if not row.exit_tiles:
                 critical += 1; warnings += (f"P{player}: no usable base exit.",)
@@ -2587,6 +2676,8 @@ class ProceduralMapGenerator:
             "critical_playability_issues": critical,
             "expansion_mines": len(expansions),
             "reserved_expansion_pads": usable_pads,
+            "regional_expansion_coverage": len(regions),
+            "verified_starting_hall_sites": base_hall_sites,
             "minimum_reachable_expansions": min((r.reachable_expansions for r in playability),default=0),
             "minimum_building_sites": min((r.building_sites for r in playability),default=0),
             "protected_access_tiles": len(self.protected_access),

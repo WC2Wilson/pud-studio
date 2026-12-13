@@ -76,3 +76,18 @@ class PlayabilityTests(unittest.TestCase):
         self.assertEqual(len(paths),2)
         self.assertGreater(len(set(paths[1])-set(paths[0])),12)
         self.assertEqual(g.counts["reserved_expansion_pads"],3,g.warnings)
+
+    def test_default_eight_player_battlefield_has_eight_economies(self):
+        template=PUDFile.load(Path(__file__).resolve().parents[1]/"pudstudio/defaults/blank_template.pud")
+        o=MapGenerationOptions(seed=42,player_count=8,start_layout="Corners / edges",start_margin=14,clear_radius=7,path_width=3,water_percent=0,forest_percent=43,forest_blob_size=11,mountain_percent=4,minimum_forest_tiles_per_player=80,starting_forest_distance=10,mine_distance=8,neutral_mines=12,classic_battlefield=True,generation_style="Balanced natural",fairness_mode="Competitive",quality_attempts=3)
+        g=ProceduralMapGenerator(128,128,o,footprint_for=lambda i:template.udta.get_pair("unit_size",i),movement_for=lambda i:template.udta.get("movement_type",i)).generate()
+        self.assertEqual(len(g.starts),8)
+        self.assertEqual(g.counts["gold_mines"],20)
+        self.assertEqual(g.counts["verified_starting_hall_sites"],8)
+        self.assertEqual(g.counts["reserved_expansion_pads"],12)
+        self.assertEqual(g.counts["regional_expansion_coverage"],8)
+        self.assertEqual(g.critical_issues,0,g.warnings)
+        for r in g.playability:
+            self.assertGreaterEqual(r.reachable_trees,80)
+            self.assertGreaterEqual(r.lumber_walk,0)
+            self.assertEqual(r.connected_players,8)

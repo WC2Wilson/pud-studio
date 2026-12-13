@@ -950,3 +950,24 @@ def decorate_solid_terrain(
             result[index] = replacement
             changed += 1
     return result, changed
+
+
+def remap_terrain_for_era(terrain, destination):
+    '''Translate unavailable art variants without changing terrain geometry.'''
+    mapping = {}
+    for tile in sorted(set(terrain)):
+        if destination.can_decode(tile):
+            mapping[tile] = tile
+            continue
+        # Low nibble selects the visual variant. Retain the group and
+        # transition shape, and never turn trees/water/walls into grass.
+        base = tile & 0xFFF0
+        candidates = [base + i for i in range(16) if destination.can_decode(base+i)]
+        movement = GameTileset.movement_values_for_tile(tile)
+        corners = GameTileset.known_tile_corner_materials(tile)
+        valid = [t for t in candidates if GameTileset.movement_values_for_tile(t)==movement
+                 and GameTileset.known_tile_corner_materials(t)==corners]
+        if not valid:
+            raise ValueError(f"Tile 0x{tile:04X} has no equivalent in the destination tileset.")
+        mapping[tile] = min(valid)
+    return [mapping[t] for t in terrain]
