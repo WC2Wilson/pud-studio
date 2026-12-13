@@ -46,3 +46,22 @@ class PlayabilityTests(unittest.TestCase):
         grids=[GameTileset.movement_values_for_tile(t) for t in g.terrain]
         p.set_grid_words("SQM ",[a for a,b in grids]);p.set_grid_words("REGM",[b for a,b in grids])
         self.assertEqual(PlacementChecker(p,{}).findings(),[])
+
+    def test_naval_basin_requires_maneuvering_room(self):
+        g=ProceduralMapGenerator(32,32,MapGenerationOptions())
+        def rect(x,y,w,h):
+            return {yy*32+xx for yy in range(y,y+h) for xx in range(x,x+w)}
+        self.assertFalse(g._naval_basin_usable(rect(2,2,6,6)))
+        self.assertFalse(g._naval_basin_usable(rect(2,2,1,28)))
+        self.assertTrue(g._naval_basin_usable(rect(2,2,8,8)))
+
+    def test_automatic_oil_skips_small_decorative_lakes(self):
+        g=ProceduralMapGenerator(32,32,MapGenerationOptions(oil_per_water_body=1,oil_patches=0),footprint_for=lambda i:(3,3))
+        for y in range(2,8):
+            for x in range(2,8):g.grid[y*32+x]="dark_water"
+        for y in range(14,26):
+            for x in range(14,26):g.grid[y*32+x]="dark_water"
+        units=[]
+        self.assertEqual(g._place_oil_patches(units),(1,1))
+        self.assertEqual(len(units),1)
+        self.assertGreaterEqual(units[0].x,14)

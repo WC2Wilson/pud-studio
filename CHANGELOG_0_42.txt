@@ -23,3 +23,5 @@ Playability update:
 - Larger starting clearings, wider land routes, and strategic neutral mines.
 - Final terrain and building-aware audit of free construction sites, walking distance to gold, reachable lumber, exits and opponent routes.
 - Candidate selection prioritizes fewer critical playability issues.
+
+Open battlefield update: more open Skirmish terrain, larger water basins, wider routes and minimum naval maneuvering room for automatic oil deposits.

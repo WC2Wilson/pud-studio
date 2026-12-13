@@ -3088,7 +3088,7 @@ class PUDStudio(tk.Tk):
             "Playable Skirmish": {
                 "players": "2", "humans": "1", "style": "Balanced natural", "asymmetry": "30", "roughness": "45",
                 "layout": "Random balanced", "path_style": "Winding network", "loops": "1", "fairness": "Competitive",
-                "quality": "3", "water": "8", "forest": "30", "start_forest": "48", "forest_distance": "12", "mountains": "4", "dark": "5",
+                "quality": "3", "water": "8", "forest": "24", "start_forest": "48", "forest_distance": "12", "mountains": "3", "dark": "5",
                 "mines": "1", "neutral_mines": "3", "paths": True, "guarantee": True, "oil": "0", "oil_body": "1",
                 "realism": "85", "cohesion": "85", "clearings": "3",
             },
@@ -3186,7 +3186,9 @@ class PUDStudio(tk.Tk):
             if preset_var.get()=="Playable Skirmish":
                 workers_var.set("4")
                 clear_var.set("9")
-                path_width_var.set("3")
+                path_width_var.set("4")
+                margin_var.set("12")
+                water_blob_var.set("18")
             combat_units_var.set(extras["combat"])
             resource_variance_var.set(extras["variance"])
             landmarks_var.set(extras["landmarks"])

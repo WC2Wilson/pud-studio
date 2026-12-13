@@ -1677,6 +1677,33 @@ class ProceduralMapGenerator:
         self._oil_depths.append(int(depth))
         return UnitRecord(x, y, OIL_PATCH_TYPE, owner, data)
 
+    def _naval_basin_usable(self, component: set[int]) -> bool:
+        # A 3x3 oil patch needs more than a tiny puddle. Require a
+        # connected cluster of even-aligned 2x2 open-water cells, with
+        # sufficient room for several tankers and a fleet to maneuver.
+        if len(component) < 64:
+            return False
+        cells = set()
+        for i in component:
+            x,y=i%self.width,i//self.width
+            if x%2 or y%2 or x+1>=self.width or y+1>=self.height:
+                continue
+            if {i,i+1,i+self.width,i+self.width+1} <= component:
+                cells.add((x,y))
+        remaining=set(cells)
+        while remaining:
+            root=remaining.pop()
+            stack=[root]
+            size=1
+            while stack:
+                x,y=stack.pop()
+                for n in ((x-2,y),(x+2,y),(x,y-2),(x,y+2)):
+                    if n in remaining:
+                        remaining.remove(n);stack.append(n);size+=1
+            if size>=12:
+                return True
+        return False
+
     def _place_oil_patches(self, units: list[UnitRecord]) -> tuple[int, int]:
         components = [
             component for component in self._water_components()
@@ -1684,6 +1711,10 @@ class ProceduralMapGenerator:
         ]
         minimum_each = max(0, int(self.options.oil_per_water_body))
         requested_total = max(0, int(self.options.oil_patches))
+        # Automatic deposits should not make every decorative lake a
+        # naval economy. Explicit global oil requests remain supported.
+        if self.options.playable_bases and not requested_total:
+            components = [c for c in components if self._naval_basin_usable(c)]
         placed: list[UnitRecord] = []
 
         # Guarantee the configured minimum in every meaningful body of water.
